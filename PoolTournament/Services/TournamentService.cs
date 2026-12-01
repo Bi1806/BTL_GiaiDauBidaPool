@@ -17,6 +17,7 @@ namespace PoolTournament.Services
         // Sửa lại cho khớp giá trị bạn đang dùng trong bảng "tables"
         public const string Available = "available";
         public const string InUse = "in_use";
+        public const string Maintenance = "maintenance";
     }
 
     public static class TournamentStatus

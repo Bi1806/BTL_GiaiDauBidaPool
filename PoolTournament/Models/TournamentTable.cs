@@ -12,7 +12,7 @@ namespace PoolTournament.Models
         public Guid Id { get; set; }
 
         [Column("table_name")]
-        public string TableName { get; set; }
+        public new string TableName { get; set; } = "";
 
         [Column("status")]
         public string Status { get; set; }
