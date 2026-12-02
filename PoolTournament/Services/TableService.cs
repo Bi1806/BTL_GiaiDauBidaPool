@@ -30,6 +30,18 @@ namespace PoolTournament.Services
         public string StatusDisplay => TableService.FormatStatus(Table.Status);
     }
 
+    public record PendingMatchOption(
+        Guid MatchId,
+        string TournamentTitle,
+        string RoundDisplay,
+        int MatchNumber,
+        string Player1Name,
+        string Player2Name)
+    {
+        public string DisplayText =>
+            $"[{TournamentTitle}] {RoundDisplay} - Trận #{MatchNumber}: {Player1Name} vs {Player2Name}";
+    }
+
     // ==========================================
     // SERVICE QUẢN LÝ BÀN ĐẤU
     // ==========================================
@@ -139,6 +151,43 @@ namespace PoolTournament.Services
             }
 
             return result;
+        }
+
+        public static async Task<List<PendingMatchOption>> GetPendingMatchesForAssignAsync()
+        {
+            var tourRes = await Db.From<TournamentModel>()
+                .Where(t => t.Status == TournamentStatus.Ongoing)
+                .Get();
+            var ongoingTours = tourRes.Models.ToDictionary(t => t.Id, t => t.Title ?? "");
+            if (ongoingTours.Count == 0) return new List<PendingMatchOption>();
+
+            var matchRes = await Db.From<MatchModel>()
+                .Where(m => m.Status == MatchStatus.Pending)
+                .Get();
+
+            var candidates = matchRes.Models
+                .Where(m => ongoingTours.ContainsKey(m.TournamentId)
+                            && m.Player1Id.HasValue
+                            && m.Player2Id.HasValue
+                            && !m.TableId.HasValue)
+                .OrderBy(m => ongoingTours[m.TournamentId])
+                .ThenBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
+                .ThenBy(m => m.MatchNumber)
+                .ToList();
+
+            if (candidates.Count == 0) return new List<PendingMatchOption>();
+
+            var playerRes = await Db.From<PlayerModel>().Get();
+            var players = playerRes.Models.ToDictionary(p => p.Id, p => p.FullName ?? "");
+
+            return candidates.Select(m => new PendingMatchOption(
+                MatchId: m.Id,
+                TournamentTitle: ongoingTours[m.TournamentId],
+                RoundDisplay: RoundCode.Display(m.RoundName),
+                MatchNumber: m.MatchNumber,
+                Player1Name: players.TryGetValue(m.Player1Id!.Value, out var n1) ? n1 : "?",
+                Player2Name: players.TryGetValue(m.Player2Id!.Value, out var n2) ? n2 : "?"
+            )).ToList();
         }
 
         // ---------- THÊM / SỬA / XÓA ----------

@@ -54,6 +54,12 @@ namespace PoolTournament
             DrawForm drawForm = new DrawForm();
             drawForm.Show();
         }
+
+        private void btnTables_Click(object sender, EventArgs e)
+        {
+            TableForm tableForm = new TableForm();
+            tableForm.Show();
+        }
     }
 
 
