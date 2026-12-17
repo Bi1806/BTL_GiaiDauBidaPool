@@ -448,6 +448,9 @@ namespace PoolTournament
             btnTables.UseVisualStyleBackColor =
                 false;
 
+            btnTables.Click +=
+                btnTables_Click;
+
             // =====================================================
             // BUTTON THỐNG KÊ
             // =====================================================
