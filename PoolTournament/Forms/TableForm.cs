@@ -33,8 +33,9 @@ namespace PoolTournament.Forms
         public TableForm()
         {
             Text = "QUẢN LÝ BÀN ĐẤU - POOL TOURNAMENT";
-            BackColor = PoolTableTheme.FeltBg;
-            ForeColor = PoolTableTheme.TextLight;
+            BackColor = UiPaint.Bg;
+            ForeColor = UiPaint.TextMain;
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1240, 760);
             MinimumSize = new Size(1020, 640);
@@ -47,7 +48,7 @@ namespace PoolTournament.Forms
         }
 
         // ==========================================
-        // DỰNG GIAO DIỆN CHÍNH
+        // DỰNG GIAO DIỆN CHÍNH (ĐỒNG BỘ TRANG CHỦ & GIẢI ĐẤU)
         // ==========================================
         private void BuildUi()
         {
@@ -56,15 +57,15 @@ namespace PoolTournament.Forms
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 5,
-                BackColor = PoolTableTheme.FeltBg,
+                BackColor = UiPaint.Bg,
                 Margin = new Padding(0),
-                Padding = new Padding(0)
+                Padding = new Padding(24, 18, 24, 12)
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));   // Header gỗ
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));   // Header
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));  // 4 Card thống kê
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));   // Thanh lọc & thêm bàn
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));   // Thanh lọc
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // Lưới card bàn đấu
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));   // Thanh trạng thái
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // Thanh trạng thái
             Controls.Add(root);
 
             root.Controls.Add(BuildHeader(), 0, 0);
@@ -76,87 +77,87 @@ namespace PoolTournament.Forms
 
         private Panel BuildHeader()
         {
-            var pnl = new BufferedPanel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            pnl.Resize += (s, e) => pnl.Invalidate();
-            pnl.Paint += (s, e) =>
+            var panel = new BufferedPanel { Dock = DockStyle.Fill, BackColor = UiPaint.Bg, Margin = new Padding(0) };
+
+            var title = new Label
+            {
+                Text = "BÀN ĐẤU",
+                ForeColor = UiPaint.TextMain,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 16f, FontStyle.Bold, GraphicsUnit.Point),
+                AutoSize = true,
+                Location = new Point(56, 2)
+            };
+
+            var subtitle = new Label
+            {
+                Text = "Theo dõi trạng thái bàn, phân công trận và cập nhật tỷ số",
+                ForeColor = UiPaint.TextMuted,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point),
+                AutoSize = true,
+                Location = new Point(57, 38)
+            };
+
+            panel.Controls.Add(title);
+            panel.Controls.Add(subtitle);
+
+            _btnAdd = PoolTableTheme.MakeBtn("+  THÊM BÀN", 130, 38, UiPaint.Gold, Color.Black);
+            _btnAdd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnAdd.Top = 11;
+            _btnAdd.Left = panel.Width - _btnAdd.Width;
+            _btnAdd.Click += async (s, e) => await OpenAddDialogAsync();
+            panel.Controls.Add(_btnAdd);
+
+            _btnReload = PoolTableTheme.MakeBtn("⟳  TẢI LẠI", 110, 38, UiPaint.CardBorder, UiPaint.TextMain);
+            _btnReload.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnReload.Top = 11;
+            _btnReload.Left = panel.Width - _btnAdd.Width - 10 - _btnReload.Width;
+            _btnReload.Click += async (s, e) => await RunAsync(LoadDataAsync);
+            panel.Controls.Add(_btnReload);
+
+            panel.Paint += (s, e) =>
             {
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
-                using (var brush = new LinearGradientBrush(
-                    pnl.ClientRectangle,
-                    Color.FromArgb(72, 40, 20),
-                    Color.FromArgb(46, 24, 12),
-                    LinearGradientMode.Vertical))
-                {
-                    g.FillRectangle(brush, pnl.ClientRectangle);
-                }
+                // Bi số 8 trang trí bên trái tiêu đề
+                DrawPoolBall(g, 2, 9, 44, Color.FromArgb(20, 20, 20), "8", Color.White);
 
-                // Viền vàng Gold dưới header
-                using (var pen = new Pen(Color.FromArgb(180, 140, 40), 2))
-                {
-                    g.DrawLine(pen, 0, pnl.Height - 1, pnl.Width, pnl.Height - 1);
-                }
-
-                // Bi số 8 bên trái (căn giữa dọc)
-                const int leftBallSize = 46;
-                int leftBallY = (pnl.Height - leftBallSize) / 2;
-                DrawPoolBall(g, 22, leftBallY, leftBallSize, Color.FromArgb(20, 20, 20), "8", Color.White);
-
-                // Tiêu đề + phụ đề (căn giữa dọc theo khối 2 dòng, không dùng Label để tránh đè/mất dấu &)
-                const string title = "QUẢN LÝ BÀN ĐẤU";
-                const string subtitle = "POOL BILLIARDS CLUB  •  TABLE & MATCH MONITOR";
-                using var titleFont = new Font("Segoe UI", 17.5f, FontStyle.Bold);
-                using var subFont = new Font("Segoe UI", 9f, FontStyle.Regular);
-
-                var titleSz = TextRenderer.MeasureText(g, title, titleFont, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-                var subSz = TextRenderer.MeasureText(g, subtitle, subFont, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-
-                const int gap = 2;
-                int totalTextH = titleSz.Height + gap + subSz.Height;
-                int textTop = (pnl.Height - totalTextH) / 2;
-                const int textLeft = 82;
-
-                TextRenderer.DrawText(
-                    g, title, titleFont,
-                    new Point(textLeft, textTop),
-                    PoolTableTheme.Gold,
-                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-
-                TextRenderer.DrawText(
-                    g, subtitle, subFont,
-                    new Point(textLeft + 2, textTop + titleSz.Height + gap),
-                    Color.FromArgb(215, 190, 140),
-                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-
-                // Dãy bi màu từ 1 đến 8 trang trí bên phải (căn giữa dọc)
+                // Dãy bi 1-8 nhỏ gọn bên trái nút Tải lại (nếu đủ chỗ)
                 var balls = new (Color c, string num)[]
                 {
-                    (Color.FromArgb(234, 179, 8),  "1"), // Vàng
-                    (Color.FromArgb(37, 99, 235),  "2"), // Xanh dương
-                    (Color.FromArgb(220, 38, 38),  "3"), // Đỏ
-                    (Color.FromArgb(147, 51, 234), "4"), // Tím
-                    (Color.FromArgb(249, 115, 22), "5"), // Cam
-                    (Color.FromArgb(22, 163, 74),  "6"), // Xanh lá
-                    (Color.FromArgb(153, 27, 27),  "7"), // Nâu đỏ
-                    (Color.FromArgb(20, 20, 20),   "8")  // Đen
+                    (Color.FromArgb(234, 179, 8),  "1"),
+                    (Color.FromArgb(37, 99, 235),  "2"),
+                    (Color.FromArgb(220, 38, 38),  "3"),
+                    (Color.FromArgb(147, 51, 234), "4"),
+                    (Color.FromArgb(249, 115, 22), "5"),
+                    (Color.FromArgb(22, 163, 74),  "6"),
+                    (Color.FromArgb(153, 27, 27),  "7"),
+                    (Color.FromArgb(20, 20, 20),   "8")
                 };
 
-                const int smallBallSize = 30;
-                const int ballStep = 35;
-                int smallBallY = (pnl.Height - smallBallSize) / 2;
-                int rightMargin = 22;
-                int startX = pnl.Width - rightMargin - (balls.Length - 1) * ballStep - smallBallSize;
+                const int ballSize = 26;
+                const int step = 30;
+                int ballY = (panel.Height - ballSize) / 2 - 1;
+                int minX = subtitle.Right + 28;
+                int startX = _btnReload.Left - 20 - (balls.Length - 1) * step - ballSize;
 
-                for (int i = 0; i < balls.Length; i++)
+                if (startX >= minX)
                 {
-                    int bx = startX + i * ballStep;
-                    if (bx > textLeft + Math.Max(titleSz.Width, subSz.Width) + 24)
-                        DrawPoolBall(g, bx, smallBallY, smallBallSize, balls[i].c, balls[i].num, Color.White);
+                    for (int i = 0; i < balls.Length; i++)
+                        DrawPoolBall(g, startX + i * step, ballY, ballSize, balls[i].c, balls[i].num, Color.White);
                 }
             };
 
-            return pnl;
+            panel.Resize += (s, e) =>
+            {
+                _btnAdd.Left = panel.Width - _btnAdd.Width;
+                _btnReload.Left = panel.Width - _btnAdd.Width - 10 - _btnReload.Width;
+                panel.Invalidate();
+            };
+
+            return panel;
         }
 
         private Panel BuildSummaryRow()
@@ -166,18 +167,18 @@ namespace PoolTournament.Forms
                 Dock = DockStyle.Fill,
                 ColumnCount = 4,
                 RowCount = 1,
-                BackColor = PoolTableTheme.FeltBg,
-                Padding = new Padding(18, 12, 18, 10),
+                BackColor = UiPaint.Bg,
+                Padding = new Padding(0, 8, 0, 12),
                 Margin = new Padding(0)
             };
             for (int i = 0; i < 4; i++)
                 container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
             container.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            container.Controls.Add(CreateStatCard("Tổng số bàn", "0", Color.White, PoolTableTheme.BorderDim, "table", "", out _lblTotalVal), 0, 0);
-            container.Controls.Add(CreateStatCard("Đang trống", "0", PoolTableTheme.Green, PoolTableTheme.BorderDim, "check", TableStatus.Available, out _lblAvailVal), 1, 0);
-            container.Controls.Add(CreateStatCard("Đang thi đấu", "0", PoolTableTheme.Blue, PoolTableTheme.BorderDim, "cues", TableStatus.InUse, out _lblInUseVal), 2, 0);
-            container.Controls.Add(CreateStatCard("Bảo trì", "0", PoolTableTheme.Amber, PoolTableTheme.Gold, "wrench", TableStatus.Maintenance, out _lblMaintVal), 3, 0);
+            container.Controls.Add(CreateStatCard("TỔNG SỐ BÀN", "0", UiPaint.Gold, "table", "", new Padding(0, 0, 12, 0), out _lblTotalVal), 0, 0);
+            container.Controls.Add(CreateStatCard("ĐANG TRỐNG", "0", PoolTableTheme.Green, "check", TableStatus.Available, new Padding(0, 0, 12, 0), out _lblAvailVal), 1, 0);
+            container.Controls.Add(CreateStatCard("ĐANG THI ĐẤU", "0", PoolTableTheme.Blue, "cues", TableStatus.InUse, new Padding(0, 0, 12, 0), out _lblInUseVal), 2, 0);
+            container.Controls.Add(CreateStatCard("BẢO TRÌ", "0", PoolTableTheme.Amber, "wrench", TableStatus.Maintenance, new Padding(0), out _lblMaintVal), 3, 0);
 
             return container;
         }
@@ -185,55 +186,89 @@ namespace PoolTournament.Forms
         private Panel CreateStatCard(
             string title,
             string initialValue,
-            Color accentColor,
-            Color borderColor,
+            Color accent,
             string iconType,
             string filterStatus,
+            Padding margin,
             out Label valueLabel)
         {
             var card = new BufferedPanel
             {
                 Dock = DockStyle.Fill,
-                Margin = new Padding(6, 2, 6, 2),
-                BackColor = PoolTableTheme.FeltBg,
+                BackColor = UiPaint.Card,
+                Margin = margin,
+                Padding = new Padding(16, 10, 14, 8),
                 Cursor = Cursors.Hand
             };
             card.Resize += (s, e) => card.Invalidate();
 
             card.Paint += (s, e) =>
             {
-                var g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                var rect = new Rectangle(2, 2, card.Width - 5, card.Height - 5);
-                using var path = RoundedRect(rect, 12);
-                using var bg = new SolidBrush(PoolTableTheme.CardBg);
-                using var pen = new Pen(borderColor, borderColor == PoolTableTheme.Gold ? 1.8f : 1.2f);
-                g.FillPath(bg, path);
-                g.DrawPath(pen, path);
-
-                int iconY = Math.Max(10, (card.Height - 44) / 2);
-                DrawStatIcon(g, iconType, accentColor, new Rectangle(18, iconY, 44, 44));
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var border = new Pen(UiPaint.CardBorder);
+                e.Graphics.DrawRectangle(border, 0, 0, card.Width - 1, card.Height - 1);
+                using var accentBrush = new SolidBrush(accent);
+                e.Graphics.FillRectangle(accentBrush, 0, 0, 4, card.Height);
             };
 
-            var lblTitle = new Label
+            var textPanel = new Panel
             {
-                Text = title,
-                ForeColor = PoolTableTheme.TextMuted,
-                BackColor = Color.Transparent,
-                Font = new Font("Segoe UI", 9.5f),
-                AutoSize = true,
-                Location = new Point(78, 12),
+                Dock = DockStyle.Fill,
+                BackColor = UiPaint.Card,
                 Cursor = Cursors.Hand
+            };
+
+            var iconPanel = new BufferedPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 64,
+                BackColor = UiPaint.Card,
+                Cursor = Cursors.Hand
+            };
+            iconPanel.Resize += (s, e) => iconPanel.Invalidate();
+            iconPanel.Paint += (s, e) =>
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                const int badgeSize = 46;
+                int bx = (iconPanel.Width - badgeSize) / 2;
+                int by = (iconPanel.Height - badgeSize) / 2;
+                var badgeRect = new Rectangle(bx, by, badgeSize, badgeSize);
+
+                using (var badgePath = RoundedRect(badgeRect, 12))
+                using (var fillBrush = new SolidBrush(Color.FromArgb(30, accent)))
+                using (var borderPen = new Pen(Color.FromArgb(95, accent), 1.2f))
+                {
+                    g.FillPath(fillBrush, badgePath);
+                    g.DrawPath(borderPen, badgePath);
+                }
+
+                var iconRect = new Rectangle(bx + 10, by + 10, badgeSize - 20, badgeSize - 20);
+                DrawStatIcon(g, iconType, accent, iconRect);
             };
 
             valueLabel = new Label
             {
                 Text = initialValue,
-                ForeColor = Color.White,
-                BackColor = Color.Transparent,
-                Font = new Font("Segoe UI", 19f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(78, 32),
+                ForeColor = accent,
+                BackColor = UiPaint.Card,
+                Font = new Font("Segoe UI", 20f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Top,
+                Height = 42,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand
+            };
+
+            var lblTitle = new Label
+            {
+                Text = title,
+                ForeColor = UiPaint.TextMuted,
+                BackColor = UiPaint.Card,
+                Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Bottom,
+                Height = 24,
+                TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand
             };
 
@@ -243,57 +278,75 @@ namespace PoolTournament.Forms
                 RenderCards();
             };
             card.Click += onClick;
+            textPanel.Click += onClick;
+            iconPanel.Click += onClick;
             lblTitle.Click += onClick;
             valueLabel.Click += onClick;
 
-            card.Controls.Add(lblTitle);
-            card.Controls.Add(valueLabel);
+            textPanel.Controls.Add(lblTitle);
+            textPanel.Controls.Add(valueLabel);
+
+            card.Controls.Add(textPanel);
+            card.Controls.Add(iconPanel);
             return card;
         }
 
         private Panel BuildFilterBar()
         {
-            var bar = new Panel
+            var bar = new BufferedPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(24, 8, 24, 6),
-                Margin = new Padding(0),
-                BackColor = PoolTableTheme.FeltBg
+                Padding = new Padding(12, 10, 12, 10),
+                Margin = new Padding(0, 0, 0, 8),
+                BackColor = UiPaint.Card
+            };
+            bar.Resize += (s, e) => bar.Invalidate();
+            bar.Paint += (s, e) =>
+            {
+                using var pen = new Pen(UiPaint.CardBorder);
+                e.Graphics.DrawRectangle(pen, 0, 0, bar.Width - 1, bar.Height - 1);
             };
 
             var searchWrap = new BufferedPanel
             {
-                Location = new Point(24, 10),
-                Size = new Size(270, 36),
+                Location = new Point(12, 12),
+                Size = new Size(270, 32),
                 BackColor = PoolTableTheme.InputBg
             };
             searchWrap.Paint += (s, e) =>
             {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                using var pen = new Pen(PoolTableTheme.BorderDim, 1);
-                e.Graphics.DrawRectangle(pen, 0, 0, searchWrap.Width - 1, searchWrap.Height - 1);
-                using var f = new Font("Segoe UI", 10f);
-                using var b = new SolidBrush(PoolTableTheme.TextMuted);
-                e.Graphics.DrawString("🔍", f, b, 8, 7);
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using var pen = new Pen(UiPaint.CardBorder, 1);
+                g.DrawRectangle(pen, 0, 0, searchWrap.Width - 1, searchWrap.Height - 1);
+
+                // Vẽ icon kính lúp vector sắc nét
+                using var iconPen = new Pen(UiPaint.TextMuted, 1.7f)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round
+                };
+                g.DrawEllipse(iconPen, 10, 9, 10, 10);
+                g.DrawLine(iconPen, 18.5f, 17.5f, 23f, 22f);
             };
 
             _txtSearch = new TextBox
             {
-                Location = new Point(32, 7),
+                Location = new Point(32, 6),
                 Width = 228,
                 BorderStyle = BorderStyle.None,
                 BackColor = PoolTableTheme.InputBg,
-                ForeColor = PoolTableTheme.TextLight,
-                Font = new Font("Segoe UI", 10.5f),
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 10f),
                 PlaceholderText = "Tìm kiếm bàn đấu..."
             };
             _txtSearch.TextChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             searchWrap.Controls.Add(_txtSearch);
             bar.Controls.Add(searchWrap);
 
-            int x = 312;
-            bar.Controls.Add(MakeFilterLabel("Trạng thái:", x, 17));
-            _cboStatus = MakeFilterCombo(x + 82, 12, 145);
+            int x = 300;
+            bar.Controls.Add(MakeFilterLabel("Trạng thái:", x, 18));
+            _cboStatus = MakeFilterCombo(x + 80, 13, 148);
             _cboStatus.Items.AddRange(new object[]
             {
                 new FilterItem("", "Tất cả"),
@@ -306,17 +359,17 @@ namespace PoolTournament.Forms
             _cboStatus.SelectedIndexChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             bar.Controls.Add(_cboStatus);
 
-            x += 242;
-            bar.Controls.Add(MakeFilterLabel("Loại bàn:", x, 17));
-            _cboType = MakeFilterCombo(x + 70, 12, 145);
+            x += 244;
+            bar.Controls.Add(MakeFilterLabel("Loại bàn:", x, 18));
+            _cboType = MakeFilterCombo(x + 68, 13, 148);
             _cboType.Items.Add("Tất cả");
             _cboType.SelectedIndex = 0;
             _cboType.SelectedIndexChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             bar.Controls.Add(_cboType);
 
-            x += 230;
-            bar.Controls.Add(MakeFilterLabel("Sắp xếp:", x, 17));
-            _cboSort = MakeFilterCombo(x + 68, 12, 140);
+            x += 232;
+            bar.Controls.Add(MakeFilterLabel("Sắp xếp:", x, 18));
+            _cboSort = MakeFilterCombo(x + 66, 13, 140);
             _cboSort.Items.AddRange(new object[]
             {
                 new FilterItem("order", "Thứ tự bàn"),
@@ -327,24 +380,6 @@ namespace PoolTournament.Forms
             _cboSort.SelectedIndexChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             bar.Controls.Add(_cboSort);
 
-            _btnReload = PoolTableTheme.MakeBtn("⟳", 40, 36, PoolTableTheme.CardBg, PoolTableTheme.Gold);
-            _btnReload.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnReload.Location = new Point(bar.Width - 190, 10);
-            _btnReload.Click += async (s, e) => await RunAsync(LoadDataAsync);
-            bar.Controls.Add(_btnReload);
-
-            _btnAdd = PoolTableTheme.MakeBtn("+ Thêm bàn", 122, 36, PoolTableTheme.Gold, Color.Black);
-            _btnAdd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnAdd.Location = new Point(bar.Width - 144, 10);
-            _btnAdd.Click += async (s, e) => await OpenAddDialogAsync();
-            bar.Controls.Add(_btnAdd);
-
-            bar.Resize += (s, e) =>
-            {
-                _btnAdd.Left = bar.Width - _btnAdd.Width - 24;
-                _btnReload.Left = _btnAdd.Left - _btnReload.Width - 8;
-            };
-
             return bar;
         }
 
@@ -353,8 +388,8 @@ namespace PoolTournament.Forms
             var host = new Panel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(18, 4, 18, 6),
-                BackColor = PoolTableTheme.FeltBg
+                Padding = new Padding(0, 4, 0, 4),
+                BackColor = UiPaint.Bg
             };
 
             _flpCards = new FlowLayoutPanel
@@ -363,15 +398,16 @@ namespace PoolTournament.Forms
                 AutoScroll = true,
                 WrapContents = true,
                 FlowDirection = FlowDirection.LeftToRight,
-                BackColor = PoolTableTheme.FeltBg,
+                BackColor = UiPaint.Bg,
                 Padding = new Padding(0)
             };
+            _flpCards.HandleCreated += (s, e) => WinTheme.ApplyDarkScrollbars(_flpCards);
 
             _lblEmpty = new Label
             {
                 Text = "Chưa có bàn đấu nào phù hợp điều kiện lọc.",
-                ForeColor = PoolTableTheme.TextMuted,
-                Font = new Font("Segoe UI", 12f, FontStyle.Italic),
+                ForeColor = UiPaint.TextMuted,
+                Font = new Font("Segoe UI", 11.5f, FontStyle.Italic),
                 AutoSize = false,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -388,15 +424,15 @@ namespace PoolTournament.Forms
             var pnl = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(7, 34, 25),
+                BackColor = UiPaint.Bg,
                 Margin = new Padding(0)
             };
             _lblFooter = new Label
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(24, 0, 0, 0),
+                Padding = new Padding(2, 0, 0, 0),
                 TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = PoolTableTheme.TextMuted,
+                ForeColor = UiPaint.TextMuted,
                 Font = new Font("Segoe UI", 9f),
                 Text = "Sẵn sàng."
             };
@@ -409,22 +445,21 @@ namespace PoolTournament.Forms
         // ==========================================
         private async Task LoadDataAsync()
         {
-            var summaryTask = TableService.GetSummaryAsync();
-            var listTask = TableService.GetTablesOverviewAsync();
-            await Task.WhenAll(summaryTask, listTask);
+            // Chỉ query bảng tables 1 lần, tự tính summary từ _allOverviews
+            _allOverviews = await TableService.GetTablesOverviewAsync();
 
-            var summary = summaryTask.Result;
-            _allOverviews = listTask.Result;
-
-            _lblTotalVal.Text = summary.Total.ToString();
-            _lblAvailVal.Text = summary.Available.ToString();
-            _lblInUseVal.Text = summary.InUse.ToString();
-            _lblMaintVal.Text = summary.Maintenance.ToString();
+            _lblTotalVal.Text = _allOverviews.Count.ToString();
+            _lblAvailVal.Text = _allOverviews.Count(o => o.Table.IsActive && o.Table.Status == TableStatus.Available).ToString();
+            _lblInUseVal.Text = _allOverviews.Count(o => o.Table.IsActive && o.Table.Status == TableStatus.InUse).ToString();
+            _lblMaintVal.Text = _allOverviews.Count(o => o.Table.IsActive && o.Table.Status == TableStatus.Maintenance).ToString();
 
             RefreshTypeDropdown();
             RenderCards();
 
             _lblFooter.Text = $"Đã tải {_allOverviews.Count} bàn đấu lúc {DateTime.Now:HH:mm:ss}.";
+
+            if (!IsDisposed && this.FindForm() is PoolTournament.MainForm mainForm)
+                _ = mainForm.RefreshDashboardDataAsync();
         }
 
         private void RefreshTypeDropdown()
@@ -571,8 +606,8 @@ namespace PoolTournament.Forms
                 badgeText = "Ngừng hoạt động";
                 accentColor = PoolTableTheme.Red;
                 subBannerText = "⊘ Không khả dụng";
-                subBannerBg = Color.FromArgb(60, 22, 26);
-                subBannerFg = Color.FromArgb(248, 113, 113);
+                subBannerBg = Color.FromArgb(46, 22, 40);
+                subBannerFg = Color.FromArgb(248, 128, 128);
             }
             else if (t.Status == TableStatus.InUse)
             {
@@ -581,23 +616,23 @@ namespace PoolTournament.Forms
                 subBannerText = match != null
                     ? $"⚔ {match.Player1Name} ({match.Score1}-{match.Score2}) {match.Player2Name}"
                     : "⚔ Đang có trận thi đấu";
-                subBannerBg = Color.FromArgb(20, 48, 82);
-                subBannerFg = Color.FromArgb(147, 197, 253);
+                subBannerBg = Color.FromArgb(18, 46, 98);
+                subBannerFg = Color.FromArgb(165, 208, 255);
             }
             else if (t.Status == TableStatus.Maintenance)
             {
                 badgeText = "Bảo trì";
                 accentColor = PoolTableTheme.Amber;
                 subBannerText = "⚠ Đang sửa chữa";
-                subBannerBg = Color.FromArgb(62, 46, 16);
-                subBannerFg = Color.FromArgb(252, 211, 77);
+                subBannerBg = Color.FromArgb(48, 40, 28);
+                subBannerFg = UiPaint.Gold;
             }
             else
             {
                 badgeText = "Đang trống";
                 accentColor = PoolTableTheme.Green;
                 subBannerText = "✓ Sẵn sàng thi đấu";
-                subBannerBg = Color.FromArgb(18, 66, 44);
+                subBannerBg = Color.FromArgb(14, 54, 62);
                 subBannerFg = Color.FromArgb(110, 231, 183);
             }
 
@@ -605,7 +640,7 @@ namespace PoolTournament.Forms
             {
                 Size = new Size(width, 258),
                 Margin = new Padding(6, 6, 6, 8),
-                BackColor = PoolTableTheme.FeltBg
+                BackColor = UiPaint.Bg
             };
 
             string tableNo = ExtractTableNumber(t.TableName, t.SortOrder);
@@ -617,9 +652,8 @@ namespace PoolTournament.Forms
 
                 var borderRect = new Rectangle(1, 1, card.Width - 3, card.Height - 3);
                 using var path = RoundedRect(borderRect, 10);
-                using var bg = new SolidBrush(PoolTableTheme.CardBg);
-                using var pen = new Pen(Color.FromArgb(130, accentColor), 1.4f);
-                g.FillPath(bg, path);
+                UiPaint.FillCard(g, path, borderRect, false);
+                using var pen = new Pen(Color.FromArgb(140, accentColor), 1.4f);
                 g.DrawPath(pen, path);
 
                 // Chấm tròn màu trạng thái góc trên trái
@@ -695,14 +729,14 @@ namespace PoolTournament.Forms
 
             if (!t.IsActive)
             {
-                var btnDetail = PoolTableTheme.MakeBtn("👁 Chi tiết", innerW, 32, Color.FromArgb(30, 56, 46), PoolTableTheme.TextLight);
+                var btnDetail = PoolTableTheme.MakeBtn("👁 Chi tiết", innerW, 32, UiPaint.CardBorder, UiPaint.TextMain);
                 btnDetail.Location = new Point(12, btnY);
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
                 card.Controls.Add(btnDetail);
             }
             else if (t.Status == TableStatus.Maintenance)
             {
-                var btnMaint = PoolTableTheme.MakeBtn("🔧 Cập nhật / Mở bàn", innerW, 32, Color.FromArgb(72, 54, 20), PoolTableTheme.Gold);
+                var btnMaint = PoolTableTheme.MakeBtn("🔧 Cập nhật / Mở bàn", innerW, 32, Color.FromArgb(52, 42, 24), UiPaint.Gold);
                 btnMaint.Location = new Point(12, btnY);
                 btnMaint.Click += async (s, e) => await OpenDetailDialogAsync(overview);
                 card.Controls.Add(btnMaint);
@@ -712,11 +746,11 @@ namespace PoolTournament.Forms
                 int wLeft = (innerW - 8) * 58 / 100;
                 int wRight = innerW - 8 - wLeft;
 
-                var btnScore = PoolTableTheme.MakeBtn("📊 Cập nhật tỷ số", wLeft, 32, PoolTableTheme.Blue, Color.White);
+                var btnScore = PoolTableTheme.MakeBtn("📊 Cập nhật tỷ số", wLeft, 32, UiPaint.Accent, Color.White);
                 btnScore.Location = new Point(12, btnY);
                 btnScore.Click += async (s, e) => await OpenUpdateScoreAsync(overview);
 
-                var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, Color.FromArgb(30, 56, 46), PoolTableTheme.TextLight);
+                var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, UiPaint.CardBorder, UiPaint.TextMain);
                 btnDetail.Location = new Point(12 + wLeft + 8, btnY);
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
 
@@ -728,11 +762,11 @@ namespace PoolTournament.Forms
                 int wLeft = (innerW - 8) * 58 / 100;
                 int wRight = innerW - 8 - wLeft;
 
-                var btnAssign = PoolTableTheme.MakeBtn("▶ Phân công trận", wLeft, 32, PoolTableTheme.Green, Color.White);
+                var btnAssign = PoolTableTheme.MakeBtn("▶ Phân công trận", wLeft, 32, PoolTableTheme.Green, Color.FromArgb(8, 22, 30));
                 btnAssign.Location = new Point(12, btnY);
                 btnAssign.Click += async (s, e) => await OpenAssignDialogAsync(overview.Table);
 
-                var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, Color.FromArgb(30, 56, 46), PoolTableTheme.TextLight);
+                var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, UiPaint.CardBorder, UiPaint.TextMain);
                 btnDetail.Location = new Point(12 + wLeft + 8, btnY);
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
 
@@ -750,22 +784,31 @@ namespace PoolTournament.Forms
         {
             int nextOrder = _allOverviews.Count == 0 ? 1 : _allOverviews.Max(o => o.Table.SortOrder) + 1;
             using var dlg = new TableEditDialog(null, nextOrder);
-            if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Changed)
+            if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK && dlg.Changed)
+            {
                 await RunAsync(LoadDataAsync);
+                _lblFooter.Text = "Đã thêm bàn đấu mới thành công.";
+            }
         }
 
         private async Task OpenDetailDialogAsync(TableOverview overview)
         {
             using var dlg = new TableEditDialog(overview, overview.Table.SortOrder);
-            if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Changed)
+            if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK && dlg.Changed)
+            {
                 await RunAsync(LoadDataAsync);
+                _lblFooter.Text = $"Đã cập nhật bàn \"{overview.Table.TableName}\".";
+            }
         }
 
         private async Task OpenAssignDialogAsync(TournamentTable table)
         {
             using var dlg = new AssignMatchDialog(table);
-            if (dlg.ShowDialog(this) == DialogResult.OK)
+            if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK)
+            {
                 await RunAsync(LoadDataAsync);
+                _lblFooter.Text = $"Đã phân công trận đấu lên bàn \"{table.TableName}\".";
+            }
         }
 
         private async Task OpenUpdateScoreAsync(TableOverview overview)
@@ -779,8 +822,11 @@ namespace PoolTournament.Forms
             }
 
             using var dlg = new UpdateScoreDialog(overview.Table.TableName, overview.CurrentMatch);
-            if (dlg.ShowDialog(this) == DialogResult.OK)
+            if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK)
+            {
                 await RunAsync(LoadDataAsync);
+                _lblFooter.Text = $"Đã cập nhật tỷ số và trả bàn \"{overview.Table.TableName}\".";
+            }
         }
 
         // ==========================================
@@ -891,45 +937,78 @@ namespace PoolTournament.Forms
 
         private static void DrawStatIcon(Graphics g, string iconType, Color color, Rectangle r)
         {
-            using var pen = new Pen(color, 2.4f);
+            using var pen = new Pen(color, 2.0f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round
+            };
             using var brush = new SolidBrush(color);
 
             switch (iconType)
             {
                 case "table":
-                    g.DrawRectangle(pen, r.X + 4, r.Y + 12, r.Width - 8, 16);
-                    g.DrawLine(pen, r.X + 8, r.Y + 28, r.X + 8, r.Y + 38);
-                    g.DrawLine(pen, r.Right - 8, r.Y + 28, r.Right - 8, r.Y + 38);
+                    // Bàn bida nhìn từ trên xuống với 6 lỗ nhỏ
+                    using (var tablePath = RoundedRect(new Rectangle(r.X + 1, r.Y + 5, r.Width - 2, r.Height - 10), 3))
+                        g.DrawPath(pen, tablePath);
+                    int cy1 = r.Y + 5, cy2 = r.Bottom - 5;
+                    int[] px = { r.X + 1, r.X + r.Width / 2, r.Right - 1 };
+                    foreach (var x in px)
+                    {
+                        g.FillEllipse(brush, x - 2f, cy1 - 2f, 4f, 4f);
+                        g.FillEllipse(brush, x - 2f, cy2 - 2f, 4f, 4f);
+                    }
                     break;
                 case "check":
-                    g.FillEllipse(brush, r);
-                    using (var tickPen = new Pen(PoolTableTheme.CardBg, 3.2f))
+                    // Vòng tròn nét mảnh + dấu tích sắc nét
+                    g.DrawEllipse(pen, r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2);
+                    g.DrawLines(pen, new[]
                     {
-                        g.DrawLines(tickPen, new[]
-                        {
-                            new Point(r.X + 12, r.Y + 22),
-                            new Point(r.X + 19, r.Y + 30),
-                            new Point(r.X + 32, r.Y + 15)
-                        });
-                    }
+                        new PointF(r.X + 7f, r.Y + r.Height * 0.52f),
+                        new PointF(r.X + r.Width * 0.42f, r.Bottom - 7.5f),
+                        new PointF(r.Right - 6.5f, r.Y + 8.5f)
+                    });
                     break;
                 case "cues":
-                    using (var handlePen = new Pen(color, 4.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    using (var tipPen = new Pen(Color.White, 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    // Hai cây cơ bida chéo nhau + bi nhỏ phía trên
+                    using (var buttPen = new Pen(color, 3.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     {
-                        // Hai cây cơ bida chéo nhau
-                        g.DrawLine(handlePen, r.X + 8, r.Bottom - 8, r.X + 20, r.Bottom - 20);
-                        g.DrawLine(pen, r.X + 20, r.Bottom - 20, r.Right - 9, r.Y + 9);
-                        g.DrawLine(tipPen, r.Right - 11, r.Y + 11, r.Right - 7, r.Y + 7);
+                        g.DrawLine(buttPen, r.X + 3, r.Bottom - 3, r.X + 9, r.Bottom - 9);
+                        g.DrawLine(pen, r.X + 9, r.Bottom - 9, r.Right - 3, r.Y + 3);
 
-                        g.DrawLine(handlePen, r.Right - 8, r.Bottom - 8, r.Right - 20, r.Bottom - 20);
-                        g.DrawLine(pen, r.Right - 20, r.Bottom - 20, r.X + 9, r.Y + 9);
-                        g.DrawLine(tipPen, r.X + 11, r.Y + 11, r.X + 7, r.Y + 7);
+                        g.DrawLine(buttPen, r.Right - 3, r.Bottom - 3, r.Right - 9, r.Bottom - 9);
+                        g.DrawLine(pen, r.Right - 9, r.Bottom - 9, r.X + 3, r.Y + 3);
                     }
+                    g.FillEllipse(brush, r.X + r.Width / 2f - 2.5f, r.Y + 1f, 5f, 5f);
                     break;
                 case "wrench":
-                    using (var f = new Font("Segoe UI", 22f, FontStyle.Bold))
-                        TextRenderer.DrawText(g, "🔧", f, r, color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    // Biểu tượng cờ lê nét mảnh kiểu hiện đại (xoay -45 độ)
+                    var state = g.Save();
+                    g.TranslateTransform(r.X + r.Width / 2f, r.Y + r.Height / 2f);
+                    g.RotateTransform(-45f);
+                    using (var wPath = new GraphicsPath())
+                    {
+                        // Khe ngàm mở phía trên
+                        wPath.AddLine(-2.6f, -10.5f, -2.6f, -6.2f);
+                        wPath.AddArc(-2.6f, -8.8f, 5.2f, 5.2f, 180f, -180f);
+                        wPath.AddLine(2.6f, -6.2f, 2.6f, -10.5f);
+                        // Vòng ngoài đầu cờ lê bên phải nối xuống thân
+                        wPath.AddArc(-6.2f, -11.5f, 12.4f, 11.2f, -65f, 145f);
+                        // Cạnh phải thân xuống đuôi
+                        wPath.AddLine(2.6f, -0.5f, 2.6f, 8.8f);
+                        // Đuôi cờ lê bo tròn
+                        wPath.AddArc(-2.6f, 6.2f, 5.2f, 5.2f, 0f, 180f);
+                        // Cạnh trái thân lên đầu
+                        wPath.AddLine(-2.6f, 8.8f, -2.6f, -0.5f);
+                        // Vòng ngoài đầu cờ lê bên trái khép kín về khe mở
+                        wPath.AddArc(-6.2f, -11.5f, 12.4f, 11.2f, 100f, 145f);
+                        wPath.CloseFigure();
+
+                        g.DrawPath(pen, wPath);
+                    }
+                    // Lỗ tròn nhỏ ở đuôi cờ lê
+                    g.DrawEllipse(pen, -1.0f, 7.7f, 2.0f, 2.0f);
+                    g.Restore(state);
                     break;
             }
         }

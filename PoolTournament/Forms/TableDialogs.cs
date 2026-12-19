@@ -5,18 +5,18 @@ namespace PoolTournament.Forms
 {
     internal static class PoolTableTheme
     {
-        public static readonly Color HeaderWood = Color.FromArgb(62, 34, 18);
-        public static readonly Color FeltBg = Color.FromArgb(10, 46, 34);
-        public static readonly Color CardBg = Color.FromArgb(16, 62, 46);
-        public static readonly Color InputBg = Color.FromArgb(12, 40, 30);
-        public static readonly Color BorderDim = Color.FromArgb(35, 95, 72);
-        public static readonly Color Gold = Color.FromArgb(255, 193, 7);
-        public static readonly Color TextLight = Color.FromArgb(242, 246, 244);
-        public static readonly Color TextMuted = Color.FromArgb(170, 198, 186);
-        public static readonly Color Green = Color.FromArgb(34, 197, 94);
-        public static readonly Color Blue = Color.FromArgb(59, 130, 246);
+        public static readonly Color FeltBg = UiPaint.Bg;
+        public static readonly Color CardBg = UiPaint.Card;
+        public static readonly Color CardHover = UiPaint.CardHover;
+        public static readonly Color InputBg = Color.FromArgb(15, 31, 70);
+        public static readonly Color BorderDim = UiPaint.CardBorder;
+        public static readonly Color Gold = UiPaint.Gold;
+        public static readonly Color TextLight = UiPaint.TextMain;
+        public static readonly Color TextMuted = UiPaint.TextMuted;
+        public static readonly Color Green = Color.FromArgb(70, 205, 150);
+        public static readonly Color Blue = UiPaint.Accent;
         public static readonly Color Amber = Color.FromArgb(245, 158, 11);
-        public static readonly Color Red = Color.FromArgb(239, 68, 68);
+        public static readonly Color Red = Color.FromArgb(205, 72, 72);
 
         public static Button MakeBtn(string text, int w, int h, Color bg, Color fg)
         {
@@ -28,15 +28,21 @@ namespace PoolTournament.Forms
                 ForeColor = fg,
                 FlatStyle = FlatStyle.Flat,
                 Cursor = Cursors.Hand,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+                Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold)
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.EnabledChanged += (s, e) =>
             {
-                btn.BackColor = btn.Enabled ? bg : Color.FromArgb(35, 58, 49);
-                btn.ForeColor = btn.Enabled ? fg : Color.FromArgb(115, 135, 128);
+                btn.BackColor = btn.Enabled ? bg : Color.FromArgb(18, 34, 72);
+                btn.ForeColor = btn.Enabled ? fg : Color.FromArgb(95, 118, 160);
             };
             return btn;
+        }
+
+        public static void ApplyDialogChrome(Form form)
+        {
+            form.HandleCreated += (s, e) =>
+                WinTheme.ApplyDarkTitleBar(form, UiPaint.Card, UiPaint.TextMain, UiPaint.CardBorder);
         }
     }
 
@@ -72,6 +78,7 @@ namespace PoolTournament.Forms
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(470, isEdit ? 445 : 335);
+            PoolTableTheme.ApplyDialogChrome(this);
 
             var lblHeader = new Label
             {
@@ -367,6 +374,7 @@ namespace PoolTournament.Forms
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(560, 390);
+            PoolTableTheme.ApplyDialogChrome(this);
 
             Controls.Add(new Label
             {
@@ -494,6 +502,7 @@ namespace PoolTournament.Forms
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(460, 250);
+            PoolTableTheme.ApplyDialogChrome(this);
 
             Controls.Add(new Label
             {
