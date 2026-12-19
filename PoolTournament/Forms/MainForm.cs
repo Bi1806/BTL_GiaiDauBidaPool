@@ -1,66 +1,614 @@
-﻿using PoolTournament.Models;
+﻿using PoolTournament.Forms;
+using PoolTournament.Models;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Data;
 using System.Drawing;
-using System.Text;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
-using PoolTournament.Forms;
+
 namespace PoolTournament
 {
     public partial class MainForm : Form
     {
-        private User _currentUser;
+        private static readonly CultureInfo Vi = new CultureInfo("vi-VN");
 
-        // Constructor mặc định (dùng cho WinForms Designer)
+        private User? _currentUser;
+        private readonly Dictionary<Type, Form> _featurePages = new();
+        private Button _activeNavButton = null!;
+        private Panel? _comingSoonPage;
+        private Label? _comingSoonTitle;
+
+        // Thanh điều hướng
+        private sealed class NavItem
+        {
+            public NavItem(string text, IconKind icon) { Text = text; Icon = icon; }
+            public string Text { get; }
+            public IconKind Icon { get; }
+            public bool Hover { get; set; }
+            public int Pad { get; set; } = 16;
+        }
+
+        private Button btnHome = null!;
+        private Button[] _navButtons = Array.Empty<Button>();
+        private Font _navFont = null!;
+        private DashBell _bell = null!;
+        private DashUserChip _userChip = null!;
+        private ContextMenuStrip _userMenu = null!;
+        private ToolStripMenuItem _miRole = null!;
+
+        // Dashboard
+        private BufferedPanel _dashboard = null!;
+        private BufferedPanel _canvas = null!;
+        private DashHeroPanel _hero = null!;
+        private DashStatCard[] _stats = Array.Empty<DashStatCard>();
+        private DashModuleCard[] _modules = Array.Empty<DashModuleCard>();
+        private DashProcessPanel _process = null!;
+        private Label _lblOverview = null!, _lblOverviewSub = null!;
+        private Label _lblModules = null!, _lblModulesSub = null!;
+        private Label _lblFooter = null!;
+        private bool _layouting;
+
+        // Constructor mặc định
         public MainForm()
         {
             InitializeComponent();
+
+            // WinForms Designer chỉ cần khung từ InitializeComponent
+            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
+                return;
+
+            ConfigureModernInterface();
         }
 
-        // Constructor nhận dữ liệu User đăng nhập từ LoginForm
+        // Constructor nhận User đăng nhập từ LoginForm
         public MainForm(User currentUser) : this()
         {
             _currentUser = currentUser;
+            ApplyUserInfo();
+        }
 
-            if (_currentUser != null)
+        // =====================================================
+        // CẬP NHẬT SỐ LIỆU TỔNG QUAN (gọi từ nơi lấy dữ liệu DB)
+        // =====================================================
+        public void SetDashboardStatistics(int tournaments, int players, int tables, int matches)
+        {
+            if (_stats.Length < 4) return;
+            _stats[0].Value = tournaments.ToString("N0", Vi);
+            _stats[1].Value = players.ToString("N0", Vi);
+            _stats[2].Value = tables.ToString("N0", Vi);
+            _stats[3].Value = matches.ToString("N0", Vi);
+        }
+
+        // Số thông báo hiển thị trên chuông (0 = ẩn chấm đỏ)
+        public void SetNotificationCount(int count)
+        {
+            if (_bell != null) _bell.Count = count;
+        }
+
+        private void ApplyUserInfo()
+        {
+            if (_currentUser == null) return;
+
+            var role = _currentUser.Role?.ToUpper();
+            Text = $"QUẢN LÝ GIẢI ĐẤU BIDA - Xin chào: {_currentUser.FullName} ({role})";
+            lblUser.Text = $"Xin chào, {_currentUser.FullName}";
+
+            _hero.DisplayName = _currentUser.FullName;
+            _userChip.DisplayName = _currentUser.FullName;
+            _userChip.Role = role;
+            _miRole.Text = string.IsNullOrWhiteSpace(role) ? "Vai trò: —" : $"Vai trò: {role}";
+        }
+
+        // =====================================================
+        // THANH ĐIỀU HƯỚNG (giống mẫu: icon + nút active + chuông + user)
+        // =====================================================
+        private void ConfigureModernInterface()
+        {
+            BackColor = UiPaint.Bg;
+            Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+            MinimumSize = new Size(1280, 720);
+
+            SetDoubleBuffered(pnlMenu);
+            SetDoubleBuffered(pnlContent);
+
+            // Header cũ được gộp vào thanh điều hướng, nên ẩn đi
+            pnlHeader.Visible = false;
+            pnlHeader.Height = 0;
+
+            pnlMenu.Height = 72;
+            pnlMenu.BackColor = Color.FromArgb(8, 19, 52);
+            pnlMenu.Paint += (_, e) =>
             {
-                this.Text = $"QUẢN LÝ GIẢI ĐẤU BIDA - Xin chào: {_currentUser.FullName} ({_currentUser.Role?.ToUpper()})";
+                var r = pnlMenu.ClientRectangle;
+                if (r.Width <= 0 || r.Height <= 0) return;
+                using var br = new LinearGradientBrush(r, Color.FromArgb(10, 24, 62), Color.FromArgb(6, 15, 42), 90f);
+                e.Graphics.FillRectangle(br, r);
+                using var line = new Pen(Color.FromArgb(28, 58, 120));
+                e.Graphics.DrawLine(line, 0, r.Height - 1, r.Width, r.Height - 1);
+            };
+            pnlContent.BackColor = UiPaint.Bg;
+
+            // ---- Nút điều hướng ----
+            _navFont = new Font("Segoe UI Semibold", 9.75F, FontStyle.Bold, GraphicsUnit.Point);
+
+            btnHome = new Button { Name = "btnHome" };
+            pnlMenu.Controls.Add(btnHome);
+            btnHome.Click += btnHome_Click;
+
+            StyleNavButton(btnHome, "Trang chủ", IconKind.Home);
+            StyleNavButton(btnTournament, "Giải đấu", IconKind.Trophy);
+            StyleNavButton(btnPlayers, "Cơ thủ", IconKind.Players);
+            StyleNavButton(btnDraw, "Bốc thăm", IconKind.Draw);
+            StyleNavButton(btnBracket, "Bracket", IconKind.Bracket);
+            StyleNavButton(btnSchedule, "Lịch thi đấu", IconKind.Schedule);
+            StyleNavButton(btnTables, "Bàn đấu", IconKind.Table);
+            StyleNavButton(btnStatistics, "Thống kê", IconKind.Stats);
+
+            _navButtons = new[]
+            {
+                btnHome, btnTournament, btnPlayers, btnDraw,
+                btnBracket, btnSchedule, btnTables, btnStatistics
+            };
+            _activeNavButton = btnHome;
+
+            // Đăng xuất chuyển vào menu người dùng, nút cũ ẩn đi (vẫn giữ để Designer không lỗi)
+            btnLogout.Visible = false;
+
+            // Các nút chưa có form riêng: gắn tạm thông báo
+            btnSchedule.Click += btnSchedule_Click;
+            btnBracket.Click += btnBracket_Click;
+            btnStatistics.Click += btnStatistics_Click;
+
+            // ---- Chuông + user ----
+            _bell = new DashBell();
+            _bell.Click += (_, _) => MessageBox.Show("Hiện chưa có thông báo mới.", "Thông báo",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            pnlMenu.Controls.Add(_bell);
+
+            _userMenu = BuildUserMenu();
+            _userChip = new DashUserChip();
+            _userChip.Click += (_, _) => _userMenu.Show(_userChip, new Point(0, _userChip.Height + 6));
+            pnlMenu.Controls.Add(_userChip);
+
+            pnlMenu.Resize += (_, _) => LayoutNav();
+            LayoutNav();
+
+            BuildHomeDashboard();
+        }
+
+        private ContextMenuStrip BuildUserMenu()
+        {
+            var menu = new ContextMenuStrip
+            {
+                Renderer = new ToolStripProfessionalRenderer(new DarkColorTable()),
+                ShowImageMargin = false,
+                BackColor = Color.FromArgb(11, 26, 64),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point)
+            };
+
+            _miRole = new ToolStripMenuItem("Vai trò: —")
+            {
+                Enabled = false,
+                ForeColor = Color.FromArgb(140, 162, 205)
+            };
+            var logout = new ToolStripMenuItem("Đăng xuất")
+            {
+                ForeColor = Color.FromArgb(255, 150, 140)
+            };
+            logout.Click += (_, _) => btnLogout_Click(this, EventArgs.Empty);
+
+            menu.Items.Add(_miRole);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(logout);
+            return menu;
+        }
+
+        private void StyleNavButton(Button b, string text, IconKind icon)
+        {
+            b.Text = "";
+            b.Tag = new NavItem(text, icon);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.MouseOverBackColor = Color.Transparent;
+            b.FlatAppearance.MouseDownBackColor = Color.Transparent;
+            b.BackColor = Color.Transparent;
+            b.UseVisualStyleBackColor = false;
+            b.Cursor = Cursors.Hand;
+            b.TabStop = false;
+
+            b.MouseEnter += (_, _) => { ((NavItem)b.Tag!).Hover = true; b.Invalidate(); };
+            b.MouseLeave += (_, _) => { ((NavItem)b.Tag!).Hover = false; b.Invalidate(); };
+            b.Paint += NavButton_Paint;
+        }
+
+        private void NavButton_Paint(object? sender, PaintEventArgs e)
+        {
+            if (sender is not Button b || b.Tag is not NavItem item) return;
+
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            bool active = b == _activeNavButton;
+            var rect = new RectangleF(1.5f, 1.5f, b.Width - 3f, b.Height - 3f);
+            using var path = UiPaint.Round(rect, 14);
+
+            if (active)
+            {
+                using (var glow = new Pen(Color.FromArgb(60, UiPaint.Accent), 4f)) g.DrawPath(glow, path);
+                using (var fill = new LinearGradientBrush(rect, Color.FromArgb(24, 78, 190), Color.FromArgb(14, 42, 118), 90f))
+                    g.FillPath(fill, path);
+                using (var border = new Pen(Color.FromArgb(90, 160, 255), 1.5f)) g.DrawPath(border, path);
+            }
+            else
+            {
+                using (var fill = new SolidBrush(item.Hover ? Color.FromArgb(18, 42, 96) : Color.FromArgb(11, 26, 62)))
+                    g.FillPath(fill, path);
+                using (var border = new Pen(item.Hover ? Color.FromArgb(64, 140, 255) : Color.FromArgb(26, 52, 108)))
+                    g.DrawPath(border, path);
+            }
+
+            const int iconSize = 20;
+            UiPaint.DrawIcon(g, item.Icon,
+                new RectangleF(item.Pad, (b.Height - iconSize) / 2f, iconSize, iconSize), Color.White);
+
+            var textRect = new Rectangle(item.Pad + iconSize + 9, 0, b.Width - item.Pad - iconSize - 9 - 4, b.Height);
+            TextRenderer.DrawText(g, item.Text, _navFont, textRect, Color.White,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        }
+
+        private void LayoutNav()
+        {
+            if (_navButtons.Length == 0 || _bell == null || _userChip == null) return;
+
+            const int iconW = 20, gapIconText = 9, gap = 8, left = 18, h = 44, rightReserved = 348;
+            int n = _navButtons.Length;
+            int top = (pnlMenu.ClientSize.Height - h) / 2;
+            int available = pnlMenu.ClientSize.Width - left - rightReserved;
+
+            var textW = _navButtons
+                .Select(b => TextRenderer.MeasureText(((NavItem)b.Tag!).Text, _navFont).Width)
+                .ToArray();
+
+            int pad = 16;
+            int total = textW.Sum() + n * (iconW + gapIconText + 4) + gap * (n - 1) + 2 * pad * n;
+            if (total > available)
+                pad = Math.Max(8, pad - (int)Math.Ceiling((total - available) / (2.0 * n)));
+
+            int x = left;
+            for (int i = 0; i < n; i++)
+            {
+                ((NavItem)_navButtons[i].Tag!).Pad = pad;
+                int w = textW[i] + iconW + gapIconText + 4 + 2 * pad;
+                _navButtons[i].SetBounds(x, top, w, h);
+                x += w + gap;
+            }
+
+            _userChip.SetBounds(pnlMenu.ClientSize.Width - 18 - _userChip.Width,
+                (pnlMenu.ClientSize.Height - _userChip.Height) / 2, _userChip.Width, _userChip.Height);
+            _bell.SetBounds(_userChip.Left - 12 - _bell.Width,
+                (pnlMenu.ClientSize.Height - _bell.Height) / 2, _bell.Width, _bell.Height);
+
+            pnlMenu.Invalidate(true);
+        }
+
+        private static void SetDoubleBuffered(Control control)
+        {
+            typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.SetValue(control, true);
+        }
+
+        private void btnHome_Click(object? sender, EventArgs e)
+        {
+            _dashboard.AutoScrollPosition = Point.Empty;
+            ShowPage(_dashboard, btnHome);
+        }
+
+        // =====================================================
+        // TRANG CHỦ (DASHBOARD)
+        // =====================================================
+        private void BuildHomeDashboard()
+        {
+            foreach (var old in pnlContent.Controls.Cast<Control>().ToList())
+            {
+                pnlContent.Controls.Remove(old);
+                old.Dispose();
+            }
+
+            _dashboard = new BufferedPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = UiPaint.Bg
+            };
+            pnlContent.Controls.Add(_dashboard);
+
+            _canvas = new BufferedPanel
+            {
+                Location = Point.Empty,
+                Size = new Size(1000, 1100),
+                BackColor = UiPaint.Bg
+            };
+            _dashboard.Controls.Add(_canvas);
+
+            // ---- Banner ----
+            _hero = new DashHeroPanel { BackColor = UiPaint.Bg, DisplayName = _currentUser?.FullName };
+            _canvas.Controls.Add(_hero);
+
+            // ---- Tổng quan ----
+            var gold = UiPaint.Gold;
+            var green = Color.FromArgb(70, 205, 150);
+            var orange = Color.FromArgb(246, 150, 70);
+            var blue = Color.FromArgb(88, 160, 255);
+            var purple = Color.FromArgb(170, 132, 255);
+            var cyan = Color.FromArgb(64, 208, 232);
+            var pink = Color.FromArgb(240, 112, 160);
+            var red = Color.FromArgb(240, 124, 116);
+
+            (_lblOverview, _lblOverviewSub) = CreateSection("TỔNG QUAN HỆ THỐNG", "Số liệu nhanh về giải đấu đang quản lý");
+            _stats = new[]
+            {
+                new DashStatCard(IconKind.Trophy,  gold,   "GIẢI ĐẤU", "Tổng số giải đấu"),
+                new DashStatCard(IconKind.Players, green,  "CƠ THỦ",   "Cơ thủ đã đăng ký"),
+                new DashStatCard(IconKind.Table,   blue,   "BÀN ĐẤU",  "Bàn bida hiện có"),
+                new DashStatCard(IconKind.Bracket, purple, "TRẬN ĐẤU", "Trận trong lịch thi đấu")
+            };
+            foreach (var card in _stats) _canvas.Controls.Add(card);
+
+            // ---- Chức năng chính ----
+            (_lblModules, _lblModulesSub) = CreateSection("CHỨC NĂNG CHÍNH", "Bấm vào thẻ để mở nhanh từng nghiệp vụ");
+            _modules = new[]
+            {
+                new DashModuleCard(IconKind.Trophy,   gold,   "TỔ CHỨC",   "Giải đấu",
+                    "Tạo mới, chỉnh sửa và theo dõi thông tin các giải đấu bida.", () => btnTournament.PerformClick()),
+                new DashModuleCard(IconKind.Players,  green,  "DANH SÁCH", "Cơ thủ",
+                    "Quản lý hồ sơ, đăng ký và tra cứu thông tin cơ thủ tham gia.", () => btnPlayers.PerformClick()),
+                new DashModuleCard(IconKind.Draw,     orange, "BỐC THĂM",  "Bốc thăm",
+                    "Bốc thăm ngẫu nhiên, phân cặp thi đấu công bằng cho cơ thủ.", () => btnDraw.PerformClick()),
+                new DashModuleCard(IconKind.Schedule, blue,   "LỊCH ĐẤU",  "Lịch thi đấu",
+                    "Sắp xếp thời gian, bàn đấu và theo dõi các trận trong giải.", () => btnSchedule.PerformClick()),
+                new DashModuleCard(IconKind.Bracket,  purple, "SƠ ĐỒ",     "Bracket",
+                    "Xem sơ đồ nhánh đấu, kết quả và đường đi vào chung kết.", () => btnBracket.PerformClick()),
+                new DashModuleCard(IconKind.Table,    cyan,   "VẬN HÀNH",  "Bàn đấu",
+                    "Quản lý danh sách và trạng thái các bàn bida trong giải.", () => btnTables.PerformClick()),
+                new DashModuleCard(IconKind.Stats,    pink,   "BÁO CÁO",   "Thống kê",
+                    "Thống kê kết quả, thành tích cơ thủ và tổng quan giải đấu.", () => btnStatistics.PerformClick()),
+                new DashModuleCard(IconKind.Logout,   red,    "TÀI KHOẢN", "Đăng xuất",
+                    "Kết thúc phiên làm việc và quay về màn hình đăng nhập.", () => btnLogout_Click(this, EventArgs.Empty), "ĐĂNG XUẤT  →")
+            };
+            foreach (var card in _modules) _canvas.Controls.Add(card);
+
+            // ---- Quy trình ----
+            _process = new DashProcessPanel();
+            _canvas.Controls.Add(_process);
+
+            // ---- Chân trang ----
+            _lblFooter = new Label
+            {
+                AutoSize = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Color.FromArgb(96, 116, 160),
+                BackColor = UiPaint.Bg,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point),
+                Text = "© 2026 Pool Tournament Management   •   Hệ thống quản lý giải đấu bida   •   Phiên bản 1.0"
+            };
+            _canvas.Controls.Add(_lblFooter);
+
+            _dashboard.Resize += (_, _) => LayoutDashboard();
+            LayoutDashboard();
+        }
+
+        private (Label title, Label subtitle) CreateSection(string title, string subtitle)
+        {
+            var t = new Label
+            {
+                AutoSize = true,
+                Text = title,
+                ForeColor = Color.White,
+                BackColor = UiPaint.Bg,
+                Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold, GraphicsUnit.Point)
+            };
+            var s = new Label
+            {
+                AutoSize = true,
+                Text = subtitle,
+                ForeColor = UiPaint.TextMuted,
+                BackColor = UiPaint.Bg,
+                Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point)
+            };
+            _canvas.Controls.Add(t);
+            _canvas.Controls.Add(s);
+            return (t, s);
+        }
+
+        private static Rectangle Cell(int pad, int contentWidth, int gap, int cols, int col, int y, int height)
+        {
+            int x0 = pad + (contentWidth + gap) * col / cols;
+            int x1 = pad + (contentWidth + gap) * (col + 1) / cols - gap;
+            return new Rectangle(x0, y, x1 - x0, height);
+        }
+
+        private void LayoutDashboard()
+        {
+            if (_layouting || _dashboard == null || _canvas == null) return;
+            _layouting = true;
+            try
+            {
+                const int pad = 30, gap = 16, cardH = 170;
+                int w = Math.Max(720, _dashboard.ClientSize.Width - pad * 2);
+                int y = 26;
+
+                _hero.SetBounds(pad, y, w, 220);
+                y += 220 + 28;
+
+                _lblOverview.Location = new Point(pad + 2, y);
+                _lblOverviewSub.Location = new Point(pad + 2, y + 22);
+                y += 54;
+                for (int i = 0; i < _stats.Length; i++)
+                    _stats[i].Bounds = Cell(pad, w, gap, 4, i, y, 96);
+                y += 96 + 30;
+
+                _lblModules.Location = new Point(pad + 2, y);
+                _lblModulesSub.Location = new Point(pad + 2, y + 22);
+                y += 54;
+                for (int i = 0; i < _modules.Length; i++)
+                {
+                    int row = i / 4, col = i % 4;
+                    _modules[i].Bounds = Cell(pad, w, gap, 4, col, y + row * (cardH + gap), cardH);
+                }
+                y += cardH * 2 + gap + 30;
+
+                _process.SetBounds(pad, y, w, 166);
+                y += 166 + 22;
+
+                _lblFooter.SetBounds(pad, y, w, 22);
+                y += 22 + 28;
+
+                _canvas.Size = new Size(w + pad * 2, y);
+            }
+            finally
+            {
+                _layouting = false;
             }
         }
 
-        private void btnTournament_Click(object sender, EventArgs e)
+        // =====================================================
+        // HIỂN THỊ CÁC TRANG TÍNH NĂNG TRONG VÙNG NỘI DUNG
+        // =====================================================
+        private void ShowPage(Control page, Button navButton)
         {
-            MessageBox.Show("Bạn đang ở trang Quản lý giải đấu!");
-            TournamentForm tournamentForm = new TournamentForm();
-            tournamentForm.Show();
+            foreach (Control content in pnlContent.Controls)
+            {
+                if (content != page)
+                    content.Hide();
+            }
+
+            if (page is Form form)
+            {
+                if (!form.Visible)
+                    form.Show();
+            }
+            else
+            {
+                page.Show();
+            }
+
+            page.BringToFront();
+            _activeNavButton.Invalidate();
+            _activeNavButton = navButton;
+            _activeNavButton.Invalidate();
         }
+
+        private void ShowFeaturePage<T>(Button navButton) where T : Form, new()
+        {
+            if (!_featurePages.TryGetValue(typeof(T), out var page) || page.IsDisposed)
+            {
+                page = new T
+                {
+                    TopLevel = false,
+                    FormBorderStyle = FormBorderStyle.None,
+                    Dock = DockStyle.Fill,
+                    Margin = Padding.Empty,
+                    BackColor = UiPaint.Bg,
+                    ForeColor = UiPaint.TextMain,
+                    Font = Font
+                };
+                pnlContent.Controls.Add(page);
+                _featurePages[typeof(T)] = page;
+            }
+
+            ShowPage(page, navButton);
+        }
+
+        private void ShowComingSoon(string feature, Button navButton)
+        {
+            if (_comingSoonPage == null)
+            {
+                _comingSoonPage = new Panel
+                {
+                    Dock = DockStyle.Fill,
+                    BackColor = UiPaint.Bg,
+                    Padding = new Padding(30)
+                };
+
+                var messagePanel = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    ColumnCount = 1,
+                    RowCount = 4,
+                    Padding = new Padding(24),
+                    BackColor = UiPaint.Card
+                };
+                messagePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+                messagePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+                messagePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+                messagePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+
+                _comingSoonTitle = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.BottomCenter,
+                    ForeColor = UiPaint.TextMain,
+                    Font = new Font("Segoe UI Semibold", 18F, FontStyle.Bold, GraphicsUnit.Point)
+                };
+                var description = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    Text = "Trang này sẽ được bổ sung trong phiên bản tiếp theo.",
+                    TextAlign = ContentAlignment.TopCenter,
+                    ForeColor = UiPaint.TextMuted,
+                    Font = new Font("Segoe UI", 10F, FontStyle.Regular, GraphicsUnit.Point)
+                };
+
+                messagePanel.Controls.Add(_comingSoonTitle, 0, 1);
+                messagePanel.Controls.Add(description, 0, 2);
+                _comingSoonPage.Controls.Add(messagePanel);
+                pnlContent.Controls.Add(_comingSoonPage);
+            }
+
+            _comingSoonTitle!.Text = $"{feature} đang được phát triển";
+            ShowPage(_comingSoonPage, navButton);
+        }
+
+        private void btnTournament_Click(object sender, EventArgs e) => ShowFeaturePage<TournamentForm>(btnTournament);
+
+        private void btnPlayers_Click(object sender, EventArgs e) => ShowFeaturePage<PlayerForm>(btnPlayers);
+
+        private void btnDraw_Click(object sender, EventArgs e) => ShowFeaturePage<DrawForm>(btnDraw);
+
+        private void btnTables_Click(object sender, EventArgs e) => ShowFeaturePage<TableForm>(btnTables);
+
+        private void btnSchedule_Click(object? sender, EventArgs e) => ShowComingSoon("Lịch thi đấu", btnSchedule);
+
+        private void btnBracket_Click(object? sender, EventArgs e) => ShowComingSoon("Bracket", btnBracket);
+
+        private void btnStatistics_Click(object? sender, EventArgs e) => ShowComingSoon("Thống kê", btnStatistics);
+
         private void btnLogout_Click(object sender, EventArgs e)
         {
             LoginForm loginForm = new LoginForm();
             loginForm.Show();
             this.Close();
         }
-
-        private void btnPlayers_Click(object sender, EventArgs e)
-        {
-            PlayerForm playerForm = new PlayerForm();
-            playerForm.Show();
-        }
-
-        private void btnDraw_Click(object sender, EventArgs e)
-        {
-            DrawForm drawForm = new DrawForm();
-            drawForm.Show();
-        }
-
-        private void btnTables_Click(object sender, EventArgs e)
-        {
-            TableForm tableForm = new TableForm();
-            tableForm.Show();
-        }
     }
 
-
+    // Màu nền tối cho menu xổ xuống của user
+    internal sealed class DarkColorTable : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Color.FromArgb(11, 26, 64);
+        public override Color ImageMarginGradientBegin => Color.FromArgb(11, 26, 64);
+        public override Color ImageMarginGradientMiddle => Color.FromArgb(11, 26, 64);
+        public override Color ImageMarginGradientEnd => Color.FromArgb(11, 26, 64);
+        public override Color MenuBorder => Color.FromArgb(28, 58, 120);
+        public override Color MenuItemBorder => Color.FromArgb(64, 140, 255);
+        public override Color MenuItemSelected => Color.FromArgb(22, 52, 120);
+        public override Color MenuItemSelectedGradientBegin => Color.FromArgb(22, 52, 120);
+        public override Color MenuItemSelectedGradientEnd => Color.FromArgb(22, 52, 120);
+        public override Color SeparatorDark => Color.FromArgb(28, 58, 120);
+        public override Color SeparatorLight => Color.FromArgb(28, 58, 120);
+    }
 }
