@@ -7,6 +7,9 @@
     <Compile Update="Forms\ForgotPasswordForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="Forms\MainForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="Forms\PlayerForm.Designer.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -16,10 +19,10 @@
     <Compile Update="Forms\LoginForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Forms\MainForm.cs">
+    <Compile Update="Forms\RegisterForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Forms\RegisterForm.cs">
+    <Compile Update="Forms\TableForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="Forms\TournamentForm.cs">

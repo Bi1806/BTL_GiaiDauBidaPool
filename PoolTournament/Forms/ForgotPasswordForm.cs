@@ -1,64 +1,465 @@
 ﻿using PoolTournament.Models;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace PoolTournament.Forms
 {
     public partial class ForgotPasswordForm : Form
     {
-        // Dictionary dùng để lưu OTP theo từng Email
-        private static Dictionary<string, (string Otp, DateTime ExpireTime)> otpStore
+        // Bảng màu Modern Pool Club (Đồng bộ với PlayerForm, LoginForm, RegisterForm)
+        private static readonly Color BgFeltDark = Color.FromArgb(10, 28, 22);     // #0A1C16
+        private static readonly Color BgCard = Color.FromArgb(17, 43, 34);         // #112B22
+        private static readonly Color BgInput = Color.FromArgb(8, 22, 17);         // #081611
+        private static readonly Color BgDisabled = Color.FromArgb(24, 52, 42);     // #18342A
+        private static readonly Color BorderFelt = Color.FromArgb(34, 76, 60);     // #224C3C
+        private static readonly Color AccentGold = Color.FromArgb(234, 179, 8);    // #EAB308
+        private static readonly Color AccentGoldHover = Color.FromArgb(250, 204, 21);
+        private static readonly Color AccentEmerald = Color.FromArgb(16, 185, 129);// #10B981
+        private static readonly Color TextIvory = Color.FromArgb(241, 245, 242);   // #F1F5F2
+        private static readonly Color TextMuted = Color.FromArgb(148, 179, 166);   // #94B3A6
+        private static readonly Color TextDark = Color.FromArgb(14, 24, 20);
+
+        private static readonly Dictionary<string, (string Otp, DateTime ExpireTime)> otpStore
             = new Dictionary<string, (string, DateTime)>();
 
-        // Timer và biến đếm ngược thời gian OTP
         private System.Windows.Forms.Timer otpTimer;
-        private int remainingSeconds = 300; // 5 phút = 300 giây
-
+        private int remainingSeconds = 300; // 5 phút
+        private Button btnBack;
 
         public ForgotPasswordForm()
         {
             InitializeComponent();
+            this.DoubleBuffered = true;
+
+            SetupForgotUI();
             InitState();
             InitTimer();
+
+            this.Load += (s, e) => CenterForgotPanel();
+            this.Resize += (s, e) => CenterForgotPanel();
         }
 
-        // Khởi tạo trạng thái ban đầu của Form
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (otpTimer != null)
+            {
+                otpTimer.Stop();
+                otpTimer.Tick -= OtpTimer_Tick;
+                otpTimer.Dispose();
+                otpTimer = null;
+            }
+            if (this.BackgroundImage != null)
+            {
+                this.BackgroundImage.Dispose();
+                this.BackgroundImage = null;
+            }
+            base.OnFormClosed(e);
+        }
+
+        private void CenterForgotPanel()
+        {
+            if (pnlForgotPassword == null) return;
+            pnlForgotPassword.Left = Math.Max(16, (this.ClientSize.Width - pnlForgotPassword.Width) / 2);
+            pnlForgotPassword.Top = Math.Max(16, (this.ClientSize.Height - pnlForgotPassword.Height) / 2);
+        }
+
+        private void SetupForgotUI()
+        {
+            this.Text = "Pool Club • Khôi phục mật khẩu";
+            this.BackColor = BgFeltDark;
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.FormBorderStyle = FormBorderStyle.Sizable;
+            this.MaximizeBox = true;
+            this.MinimizeBox = true;
+            this.ClientSize = new Size(920, 720);
+            this.MinimumSize = new Size(520, 680);
+
+            LoadBackgroundImage();
+
+            // Ẩn panel tiêu đề cũ trong Designer để gom gọn vào một thẻ duy nhất
+            pnllblQuenMatKhau.Visible = false;
+
+            pnlForgotPassword.SuspendLayout();
+            pnlForgotPassword.Controls.Clear();
+            pnlForgotPassword.BackColor = BgCard;
+            pnlForgotPassword.BorderStyle = BorderStyle.None;
+            pnlForgotPassword.AutoSize = true;
+            pnlForgotPassword.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            pnlForgotPassword.MinimumSize = new Size(452, 0);
+            pnlForgotPassword.Padding = new Padding(36, 28, 36, 22);
+            pnlForgotPassword.Paint += PnlForgotPassword_Paint;
+            pnlForgotPassword.SizeChanged += (s, e) => CenterForgotPanel();
+
+            TableLayoutPanel tlpCard = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = BgCard,
+                ColumnCount = 1,
+                Location = new Point(36, 28),
+                Margin = new Padding(0)
+            };
+            tlpCard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 380F));
+
+            // 1. Tiêu đề & phụ đề
+            lblTitle.Text = "KHÔI PHỤC MẬT KHẨU";
+            lblTitle.ForeColor = AccentGold;
+            lblTitle.BackColor = BgCard;
+            lblTitle.Font = new Font("Segoe UI", 17F, FontStyle.Bold);
+            lblTitle.AutoSize = true;
+            lblTitle.Dock = DockStyle.Fill;
+            lblTitle.TextAlign = ContentAlignment.MiddleCenter;
+            lblTitle.Margin = new Padding(0, 0, 0, 4);
+            AddRow(tlpCard, lblTitle);
+
+            Label lblSub = new Label
+            {
+                Text = "Xác thực qua Email để đặt lại mật khẩu mới",
+                ForeColor = TextMuted,
+                BackColor = BgCard,
+                Font = new Font("Segoe UI", 9.5F),
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Margin = new Padding(0, 0, 0, 18)
+            };
+            AddRow(tlpCard, lblSub);
+
+            // 2. Bước 1: Email + nút gửi OTP + bộ đếm ngược
+            ConfigureFieldLabel(lblUsername, "1. Email đăng ký");
+            AddRow(tlpCard, lblUsername);
+
+            Panel emailBox = CreateInputBox(txtEmail, "✉", "Nhập email tài khoản của bạn...", isPassword: false);
+            emailBox.Margin = new Padding(0, 0, 0, 10);
+            AddRow(tlpCard, emailBox);
+
+            TableLayoutPanel tlpSendRow = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = BgCard,
+                ColumnCount = 2,
+                RowCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, 14)
+            };
+            tlpSendRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165F));
+            tlpSendRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            tlpSendRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            ConfigureActionButton(btnSendOTP, "GỬI MÃ OTP", 36);
+            btnSendOTP.Dock = DockStyle.Fill;
+            btnSendOTP.Margin = new Padding(0);
+            tlpSendRow.Controls.Add(btnSendOTP, 0, 0);
+
+            lblTimer.AutoSize = true;
+            lblTimer.Anchor = AnchorStyles.Right;
+            lblTimer.BackColor = BgCard;
+            lblTimer.ForeColor = AccentGold;
+            lblTimer.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            lblTimer.Margin = new Padding(10, 0, 0, 0);
+            tlpSendRow.Controls.Add(lblTimer, 1, 0);
+            AddRow(tlpCard, tlpSendRow);
+
+            // 3. Bước 2: Nhập OTP + Xác nhận
+            ConfigureFieldLabel(lblOTP, "2. Mã xác thực OTP (6 chữ số)");
+            AddRow(tlpCard, lblOTP);
+
+            TableLayoutPanel tlpOtpRow = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = BgCard,
+                ColumnCount = 2,
+                RowCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, 16)
+            };
+            tlpOtpRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            tlpOtpRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136F));
+            tlpOtpRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            Panel otpBox = CreateInputBox(txtOTP, "🔑", "Nhập 6 số OTP...", isPassword: false);
+            otpBox.Margin = new Padding(0, 0, 10, 0);
+            tlpOtpRow.Controls.Add(otpBox, 0, 0);
+
+            ConfigureActionButton(btnVerifyOTP, "XÁC NHẬN", otpBox.Height);
+            btnVerifyOTP.Dock = DockStyle.Fill;
+            btnVerifyOTP.Margin = new Padding(0);
+            tlpOtpRow.Controls.Add(btnVerifyOTP, 1, 0);
+            AddRow(tlpCard, tlpOtpRow);
+
+            // Đường phân cách mảnh trước bước đặt mật khẩu
+            Panel divider = new Panel
+            {
+                BackColor = BorderFelt,
+                Dock = DockStyle.Fill,
+                Height = 1,
+                Margin = new Padding(0, 0, 0, 14)
+            };
+            AddRow(tlpCard, divider);
+
+            // 4. Bước 3: Mật khẩu mới & Xác nhận
+            ConfigureFieldLabel(lblMatKhauMoi, "3. Mật khẩu mới");
+            AddRow(tlpCard, lblMatKhauMoi);
+
+            Panel newPassBox = CreateInputBox(txtNewPassword, "🔒", "Ít nhất 6 ký tự (gồm chữ & số)", isPassword: true);
+            newPassBox.Margin = new Padding(0, 0, 0, 12);
+            AddRow(tlpCard, newPassBox);
+
+            ConfigureFieldLabel(label2, "Xác nhận mật khẩu mới");
+            AddRow(tlpCard, label2);
+
+            Panel confirmPassBox = CreateInputBox(txtConfirmPassword, "🔒", "Nhập lại mật khẩu mới...", isPassword: true);
+            confirmPassBox.Margin = new Padding(0, 0, 0, 16);
+            AddRow(tlpCard, confirmPassBox);
+
+            ConfigureActionButton(btnResetPassword, "ĐỔI MẬT KHẨU", 42);
+            btnResetPassword.Dock = DockStyle.Fill;
+            btnResetPassword.Margin = new Padding(0, 0, 0, 10);
+            AddRow(tlpCard, btnResetPassword);
+
+            // 5. Nút quay lại đăng nhập
+            btnBack = new Button
+            {
+                Text = "← Quay lại đăng nhập",
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Anchor = AnchorStyles.None,
+                BackColor = BgCard,
+                ForeColor = TextMuted,
+                Font = new Font("Segoe UI", 9.5F),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Padding = new Padding(6, 4, 6, 4),
+                Margin = new Padding(0)
+            };
+            btnBack.FlatAppearance.BorderSize = 0;
+            btnBack.FlatAppearance.MouseOverBackColor = BgCard;
+            btnBack.FlatAppearance.MouseDownBackColor = BgCard;
+            btnBack.MouseEnter += (s, e) => btnBack.ForeColor = AccentGold;
+            btnBack.MouseLeave += (s, e) => btnBack.ForeColor = TextMuted;
+            btnBack.Click += (s, e) => this.Close();
+            AddRow(tlpCard, btnBack);
+
+            pnlForgotPassword.Controls.Add(tlpCard);
+            pnlForgotPassword.ResumeLayout(true);
+            pnlForgotPassword.PerformLayout();
+            this.CancelButton = btnBack;
+            CenterForgotPanel();
+        }
+
+        private static void AddRow(TableLayoutPanel tlp, Control control)
+        {
+            int rowIndex = tlp.RowCount;
+            tlp.RowCount = rowIndex + 1;
+            tlp.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tlp.Controls.Add(control, 0, rowIndex);
+        }
+
+        private void PnlForgotPassword_Paint(object sender, PaintEventArgs e)
+        {
+            using (var borderPen = new Pen(BorderFelt, 1))
+            {
+                e.Graphics.DrawRectangle(borderPen, 0, 0, pnlForgotPassword.Width - 1, pnlForgotPassword.Height - 1);
+            }
+            using (var goldBrush = new SolidBrush(AccentGold))
+            {
+                e.Graphics.FillRectangle(goldBrush, 0, 0, pnlForgotPassword.Width, 3);
+            }
+        }
+
+        private void LoadBackgroundImage()
+        {
+            string[] candidates =
+            {
+                Path.Combine(Application.StartupPath, "img", "background.png"),
+                Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "..", "..", "img", "background.png"))
+            };
+
+            foreach (string path in candidates)
+            {
+                if (!File.Exists(path)) continue;
+                using (Image temp = Image.FromFile(path))
+                {
+                    this.BackgroundImage = new Bitmap(temp);
+                }
+                this.BackgroundImageLayout = ImageLayout.Stretch;
+                break;
+            }
+        }
+
+        private void ConfigureFieldLabel(Label lbl, string text)
+        {
+            lbl.Text = text;
+            lbl.ForeColor = TextIvory;
+            lbl.BackColor = BgCard;
+            lbl.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+            lbl.AutoSize = true;
+            lbl.Anchor = AnchorStyles.Left;
+            lbl.Margin = new Padding(0, 0, 0, 5);
+        }
+
+        private void ConfigureActionButton(Button btn, string text, int height)
+        {
+            btn.Text = text;
+            btn.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+            btn.FlatStyle = FlatStyle.Flat;
+            btn.FlatAppearance.BorderSize = 0;
+            btn.FlatAppearance.MouseOverBackColor = AccentGoldHover;
+            btn.FlatAppearance.MouseDownBackColor = AccentGold;
+            btn.Cursor = Cursors.Hand;
+            btn.Height = height;
+            btn.UseVisualStyleBackColor = false;
+        }
+
+        private void SetButtonEnabled(Button btn, bool enabled, Color? activeBack = null, Color? activeFore = null)
+        {
+            btn.Enabled = enabled;
+            if (enabled)
+            {
+                btn.BackColor = activeBack ?? AccentGold;
+                btn.ForeColor = activeFore ?? TextDark;
+            }
+            else
+            {
+                btn.BackColor = BgDisabled;
+                btn.ForeColor = TextMuted;
+            }
+        }
+
+        private Panel CreateInputBox(TextBox textBox, string iconGlyph, string placeholder, bool isPassword)
+        {
+            // Tắt Multiline (Designer cũ để true) để PlaceholderText và căn giữa dọc hoạt động chuẩn
+            textBox.Multiline = false;
+            textBox.BackColor = BgInput;
+            textBox.ForeColor = TextIvory;
+            textBox.Font = new Font("Segoe UI", 10F);
+            textBox.BorderStyle = BorderStyle.None;
+            textBox.PlaceholderText = placeholder;
+            textBox.UseSystemPasswordChar = isPassword;
+
+            int boxHeight = Math.Max(38, textBox.PreferredHeight + 14);
+
+            Panel borderPanel = new Panel
+            {
+                BackColor = BorderFelt,
+                Padding = new Padding(1),
+                Dock = DockStyle.Fill,
+                Height = boxHeight
+            };
+
+            Panel innerPanel = new Panel
+            {
+                BackColor = BgInput,
+                Dock = DockStyle.Fill
+            };
+            borderPanel.Controls.Add(innerPanel);
+
+            Label icon = new Label
+            {
+                Text = iconGlyph,
+                Font = new Font("Segoe UI Emoji", 9.5F),
+                ForeColor = AccentGold,
+                BackColor = BgInput,
+                Dock = DockStyle.Left,
+                Width = 34,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.IBeam
+            };
+            icon.Click += (s, e) => { if (textBox.Enabled) textBox.Focus(); };
+
+            Panel txtHost = new Panel
+            {
+                BackColor = BgInput,
+                Dock = DockStyle.Fill
+            };
+            txtHost.Controls.Add(textBox);
+
+            void CenterTextBox()
+            {
+                textBox.SetBounds(
+                    4,
+                    Math.Max(0, (txtHost.Height - textBox.PreferredHeight) / 2),
+                    Math.Max(20, txtHost.Width - 10),
+                    textBox.PreferredHeight
+                );
+            }
+            txtHost.Resize += (s, e) => CenterTextBox();
+            txtHost.Layout += (s, e) => CenterTextBox();
+
+            innerPanel.Controls.Add(txtHost);
+
+            if (isPassword)
+            {
+                Button btnToggle = new Button
+                {
+                    Text = "👁",
+                    Font = new Font("Segoe UI Emoji", 9.5F),
+                    ForeColor = TextMuted,
+                    BackColor = BgInput,
+                    FlatStyle = FlatStyle.Flat,
+                    Dock = DockStyle.Right,
+                    Width = 36,
+                    Cursor = Cursors.Hand,
+                    TabStop = false
+                };
+                btnToggle.FlatAppearance.BorderSize = 0;
+                btnToggle.FlatAppearance.MouseOverBackColor = BgCard;
+                btnToggle.Click += (s, e) =>
+                {
+                    if (!textBox.Enabled) return;
+                    if (textBox.UseSystemPasswordChar)
+                    {
+                        textBox.UseSystemPasswordChar = false;
+                        textBox.PasswordChar = '\0';
+                        btnToggle.Text = "🙈";
+                    }
+                    else
+                    {
+                        textBox.UseSystemPasswordChar = true;
+                        btnToggle.Text = "👁";
+                    }
+                    textBox.Focus();
+                    textBox.SelectionStart = textBox.Text.Length;
+                };
+                innerPanel.Controls.Add(btnToggle);
+            }
+
+            innerPanel.Controls.Add(icon);
+
+            textBox.Enter += (s, e) => borderPanel.BackColor = AccentGold;
+            textBox.Leave += (s, e) => borderPanel.BackColor = BorderFelt;
+
+            return borderPanel;
+        }
+
+        // Khởi tạo trạng thái ban đầu (không đăng ký lại KeyDown vì Designer đã gắn sẵn)
         private void InitState()
         {
-
-            // Tạo giao diện icon và nút bấm ẩn/hiện mật khẩu
-            AddPasswordIcons();
-
-            // Giới hạn ô OTP chỉ cho nhập tối đa 6 ký tự
             txtOTP.MaxLength = 6;
-
             txtOTP.Enabled = false;
-            btnVerifyOTP.Enabled = false;
-
             txtNewPassword.Enabled = false;
             txtConfirmPassword.Enabled = false;
-            btnResetPassword.Enabled = false;
+
+            SetButtonEnabled(btnSendOTP, true);
+            SetButtonEnabled(btnVerifyOTP, false);
+            SetButtonEnabled(btnResetPassword, false);
 
             if (lblTimer != null) lblTimer.Text = "";
-
-            // Gán sự kiện phím Enter cho các TextBox
-            txtEmail.KeyDown += txtEmail_KeyDown;
-            txtOTP.KeyDown += txtOTP_KeyDown;
-            txtNewPassword.KeyDown += txtNewPassword_KeyDown;
-            txtConfirmPassword.KeyDown += txtConfirmPassword_KeyDown;
         }
+
         private void InitTimer()
         {
-            otpTimer = new System.Windows.Forms.Timer();
-            otpTimer.Interval = 1000; // 1 giây
+            otpTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             otpTimer.Tick += OtpTimer_Tick;
         }
 
@@ -70,34 +471,30 @@ namespace PoolTournament.Forms
                 TimeSpan time = TimeSpan.FromSeconds(remainingSeconds);
                 if (lblTimer != null)
                 {
-                    lblTimer.Text = string.Format("Gửi lại sau: {0:D2}:{1:D2}", time.Minutes, time.Seconds);
+                    lblTimer.ForeColor = AccentGold;
+                    lblTimer.Text = $"Gửi lại sau: {time.Minutes:D2}:{time.Seconds:D2}";
                 }
             }
             else
             {
                 otpTimer.Stop();
-                btnSendOTP.Enabled = true;
+                SetButtonEnabled(btnSendOTP, true);
                 btnSendOTP.Text = "GỬI LẠI OTP";
-                if (lblTimer != null) lblTimer.Text = "Mã OTP đã hết hạn!";
+                if (lblTimer != null)
+                {
+                    lblTimer.ForeColor = Color.FromArgb(248, 113, 113);
+                    lblTimer.Text = "Mã OTP đã hết hạn!";
+                }
             }
         }
 
-        private void lblTitle_Click(object sender, EventArgs e)
-        {
-        }
-
-        private void lblOTP_Click(object sender, EventArgs e)
-        {
-        }
-
         // -------------------------------------------------------------
-        // BƯỚC 4.1: GỬI MÃ OTP
+        // BƯỚC 1: GỬI MÃ OTP
         // -------------------------------------------------------------
         private async void btnSendOTP_Click(object sender, EventArgs e)
         {
             string email = txtEmail.Text.Trim();
 
-            // 1. Kiểm tra Email rỗng & Định dạng Email/Gmail
             if (string.IsNullOrEmpty(email))
             {
                 MessageBox.Show("Vui lòng nhập Email!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -105,20 +502,21 @@ namespace PoolTournament.Forms
                 return;
             }
 
-            string emailPattern = @"^[^@\s]+@[^@\s]+\.[^@\s]+$"; // Regex email chuẩn
-            if (!Regex.IsMatch(email, emailPattern))
+            if (!Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
             {
                 MessageBox.Show("Định dạng Email không hợp lệ! Ví dụ: example@gmail.com", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtEmail.Focus();
                 return;
             }
 
-            btnSendOTP.Enabled = false;
-            btnSendOTP.Text = "Đang kiểm tra...";
+            SetButtonEnabled(btnSendOTP, false);
+            btnSendOTP.Text = "ĐANG GỬI...";
 
             try
             {
-                // 2. Kiểm tra Email có tồn tại trên Supabase không
+                if (SupabaseClient.Instance == null)
+                    await SupabaseClient.InitializeAsync();
+
                 var response = await SupabaseClient.Instance
                     .From<RegisterUser>()
                     .Where(x => x.Email == email)
@@ -127,22 +525,18 @@ namespace PoolTournament.Forms
                 if (response.Models.Count == 0)
                 {
                     MessageBox.Show("Email này chưa được đăng ký trong hệ thống!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    btnSendOTP.Enabled = true;
+                    SetButtonEnabled(btnSendOTP, true);
                     btnSendOTP.Text = "GỬI MÃ OTP";
                     txtEmail.Focus();
                     txtEmail.SelectAll();
                     return;
                 }
 
-                // 3. Sinh mã OTP ngẫu nhiên 6 chữ số
-                Random rnd = new Random();
-                string otp = rnd.Next(100000, 999999).ToString();
-
-                // 4. Lưu OTP + Hạn 5 phút
+                string otp = Random.Shared.Next(100000, 999999).ToString();
                 otpStore[email] = (otp, DateTime.Now.AddMinutes(5));
 
-                // 5. Gửi Email
-                bool isSent = EmailService.SendOTP(email, otp);
+                // Tách tác vụ gửi SMTP khỏi UI Thread để tránh treo giao diện
+                bool isSent = await Task.Run(() => EmailService.SendOTP(email, otp));
 
                 if (isSent)
                 {
@@ -150,20 +544,18 @@ namespace PoolTournament.Forms
                     txtEmail.ReadOnly = true;
 
                     txtOTP.Enabled = true;
-                    btnVerifyOTP.Enabled = true;
+                    SetButtonEnabled(btnVerifyOTP, true);
 
-                    // KÍCH HOẠT TIMER ĐẾM NGƯỢC 5 PHÚT (300 giây)
                     remainingSeconds = 300;
                     otpTimer.Start();
 
-                    // FOCUS VÀO Ô OTP
                     txtOTP.Focus();
                     txtOTP.SelectAll();
                 }
                 else
                 {
                     MessageBox.Show("Gửi Email thất bại! Vui lòng kiểm tra lại kết nối mạng.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    btnSendOTP.Enabled = true;
+                    SetButtonEnabled(btnSendOTP, true);
                     btnSendOTP.Text = "GỬI MÃ OTP";
                     txtEmail.Focus();
                     txtEmail.SelectAll();
@@ -172,7 +564,7 @@ namespace PoolTournament.Forms
             catch (Exception ex)
             {
                 MessageBox.Show("Lỗi kết nối CSDL: " + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                btnSendOTP.Enabled = true;
+                SetButtonEnabled(btnSendOTP, true);
                 btnSendOTP.Text = "GỬI MÃ OTP";
                 txtEmail.Focus();
                 txtEmail.SelectAll();
@@ -180,14 +572,13 @@ namespace PoolTournament.Forms
         }
 
         // -------------------------------------------------------------
-        // BƯỚC 4.2: XÁC NHẬN MÃ OTP
+        // BƯỚC 2: XÁC NHẬN MÃ OTP
         // -------------------------------------------------------------
         private void btnVerifyOTP_Click(object sender, EventArgs e)
         {
             string email = txtEmail.Text.Trim();
             string inputOtp = txtOTP.Text.Trim();
 
-            // Kiểm tra rỗng và độ dài đúng 6 chữ số
             if (string.IsNullOrEmpty(inputOtp))
             {
                 MessageBox.Show("Vui lòng nhập mã OTP!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -210,29 +601,30 @@ namespace PoolTournament.Forms
 
             var otpData = otpStore[email];
 
-            // Kiểm tra hết hạn 5 phút
             if (DateTime.Now > otpData.ExpireTime)
             {
                 MessageBox.Show("Mã OTP đã hết hạn! Vui lòng bấm gửi lại mã mới.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            // Đối chiếu OTP
             if (inputOtp == otpData.Otp)
             {
-                otpTimer.Stop(); // Dừng đếm ngược khi xác thực thành công
-                if (lblTimer != null) lblTimer.Text = "Xác thực thành công!";
+                otpTimer.Stop();
+                if (lblTimer != null)
+                {
+                    lblTimer.ForeColor = AccentEmerald;
+                    lblTimer.Text = "✓ Đã xác thực OTP";
+                }
 
                 MessageBox.Show("Xác nhận OTP thành công! Vui lòng nhập mật khẩu mới.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 txtOTP.Enabled = false;
-                btnVerifyOTP.Enabled = false;
+                SetButtonEnabled(btnVerifyOTP, false);
 
                 txtNewPassword.Enabled = true;
                 txtConfirmPassword.Enabled = true;
-                btnResetPassword.Enabled = true;
+                SetButtonEnabled(btnResetPassword, true, AccentEmerald, Color.White);
 
-                // FOCUS VÀO Ô MẬT KHẨU MỚI
                 txtNewPassword.Focus();
                 txtNewPassword.SelectAll();
             }
@@ -245,7 +637,7 @@ namespace PoolTournament.Forms
         }
 
         // -------------------------------------------------------------
-        // BƯỚC 4.3: ĐỔI MẬT KHẨU MỚI VÀO CSDL (ĐÃ THÊM ASYNC VÀ BẰM PASS)
+        // BƯỚC 3: ĐỔI MẬT KHẨU MỚI VÀO CSDL
         // -------------------------------------------------------------
         private async void btnResetPassword_Click(object sender, EventArgs e)
         {
@@ -253,57 +645,22 @@ namespace PoolTournament.Forms
             string newPass = txtNewPassword.Text;
             string confirmPass = txtConfirmPassword.Text;
 
-            // 1. KIỂM TRA MẬT KHẨU MỚI (Đồng bộ quy tắc với RegisterForm)
-            if (string.IsNullOrWhiteSpace(newPass))
+            if (string.IsNullOrWhiteSpace(newPass) || newPass.Length < 6 || newPass.Length > 100)
             {
-                MessageBox.Show("Vui lòng nhập mật khẩu mới!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtNewPassword.Focus();
-                return;
-            }
-            if (newPass.Length < 6)
-            {
-                MessageBox.Show("Mật khẩu phải có ít nhất 6 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtNewPassword.Focus();
-                txtNewPassword.SelectAll();
-                return;
-            }
-            if (newPass.Length > 100)
-            {
-                MessageBox.Show("Mật khẩu không được vượt quá 100 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Mật khẩu phải từ 6 đến 100 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtNewPassword.Focus();
                 txtNewPassword.SelectAll();
                 return;
             }
 
-            bool hasLetter = false;
-            bool hasNumber = false;
-            foreach (char c in newPass)
+            if (!newPass.Any(char.IsLetter) || !newPass.Any(char.IsDigit))
             {
-                if (char.IsLetter(c)) hasLetter = true;
-                if (char.IsDigit(c)) hasNumber = true;
-            }
-
-            if (!hasLetter)
-            {
-                MessageBox.Show("Mật khẩu phải chứa ít nhất một chữ cái!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtNewPassword.Focus();
-                return;
-            }
-            if (!hasNumber)
-            {
-                MessageBox.Show("Mật khẩu phải chứa ít nhất một chữ số!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Mật khẩu phải chứa ít nhất một chữ cái và một chữ số!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtNewPassword.Focus();
                 return;
             }
 
-            // 2. KIỂM TRA XÁC NHẬN MẬT KHẨU
-            if (string.IsNullOrWhiteSpace(confirmPass))
-            {
-                MessageBox.Show("Vui lòng xác nhận mật khẩu!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtConfirmPassword.Focus();
-                return;
-            }
-            if (newPass != confirmPass)
+            if (string.IsNullOrWhiteSpace(confirmPass) || newPass != confirmPass)
             {
                 MessageBox.Show("Mật khẩu xác nhận không khớp!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtConfirmPassword.Clear();
@@ -311,22 +668,16 @@ namespace PoolTournament.Forms
                 return;
             }
 
-            // 3. TIẾN HÀNH CẬP NHẬT TRÊN SUPABASE
-            btnResetPassword.Enabled = false;
+            SetButtonEnabled(btnResetPassword, false);
             btnResetPassword.Text = "ĐANG XỬ LÝ...";
 
             try
             {
-                // Băm mật khẩu theo SHA-256
+                if (SupabaseClient.Instance == null)
+                    await SupabaseClient.InitializeAsync();
+
                 string newHashedPassword = HashPassword(newPass);
 
-                // Tạo object model chứa dữ liệu cập nhật
-                var userToUpdate = new RegisterUser
-                {
-                    PasswordHash = newHashedPassword
-                };
-
-                // Cập nhật vào Supabase
                 await SupabaseClient.Instance
                     .From<RegisterUser>()
                     .Where(x => x.Email == email)
@@ -335,249 +686,16 @@ namespace PoolTournament.Forms
 
                 otpStore.Remove(email);
 
-                MessageBox.Show("🎉 Đổi mật khẩu thành công! Bạn có thể đăng nhập lại.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                // Đóng form Quên mật khẩu để quay về Login
+                MessageBox.Show("Đổi mật khẩu thành công! Bạn có thể đăng nhập lại.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 this.Close();
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Không thể cập nhật mật khẩu mới!\n\nLỗi: " + ex.Message, "Lỗi cơ sở dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                btnResetPassword.Enabled = true;
+                SetButtonEnabled(btnResetPassword, true, AccentEmerald, Color.White);
                 btnResetPassword.Text = "ĐỔI MẬT KHẨU";
             }
         }
-
-        private GraphicsPath GetRoundedPath(Rectangle rect, int radius)
-        {
-            GraphicsPath path = new GraphicsPath();
-            path.AddArc(rect.X, rect.Y, radius, radius, 180, 90);
-            path.AddArc(rect.Width - radius - 1, rect.Y, radius, radius, 270, 90);
-            path.AddArc(rect.Width - radius - 1, rect.Height - radius - 1, radius, radius, 0, 90);
-            path.AddArc(rect.X, rect.Height - radius - 1, radius, radius, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
-
-        private void LoginForm_Resize(object sender, EventArgs e)
-        {
-            CenterForgotPanel();
-        }
-
-        private void CenterForgotPanel()
-        {
-            pnlForgotPassword.Left = (this.ClientSize.Width - pnlForgotPassword.Width) / 2;
-            pnlForgotPassword.Top = (this.ClientSize.Height - pnlForgotPassword.Height) / 2;
-        }
-
-        private void AddPasswordIcons()
-        {
-            Color gold = Color.FromArgb(255, 193, 7);
-            Color inputColor = Color.FromArgb(30, 30, 30);
-            Color gray = Color.FromArgb(180, 180, 180);
-
-
-            Color darkBackground = Color.FromArgb(10, 10, 10);
-            Color panelBackground = Color.FromArgb(20, 20, 20);
-            this.BackColor = darkBackground;
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.FormBorderStyle = FormBorderStyle.Sizable;
-            this.ControlBox = true;
-            this.MaximizeBox = true;
-            this.MinimizeBox = true;
-            //  this.ClientSize = new Size(900, 600);
-
-            string backgroundPath = Path.Combine(
-       Application.StartupPath,
-       "..",
-       "..",
-       "..",
-       "img",
-       "background.png"
-   );
-
-            backgroundPath = Path.GetFullPath(backgroundPath);
-
-            if (File.Exists(backgroundPath))
-            {
-                using (Image temp = Image.FromFile(backgroundPath))
-                {
-                    this.BackgroundImage = new Bitmap(temp);
-                }
-
-                this.BackgroundImageLayout = ImageLayout.Stretch;
-            }
-
-            lblUsername.BackColor = panelBackground;
-            lblUsername.ForeColor = gold;
-
-
-
-            lblOTP.BackColor = panelBackground;
-            lblOTP.ForeColor = gold;
-
-
-            txtEmail.BackColor = Color.FromArgb(30, 30, 30);
-            txtEmail.ForeColor = Color.White;
-            txtEmail.Font = new Font("Segoe UI", 11, FontStyle.Regular);
-            txtEmail.BorderStyle = BorderStyle.FixedSingle;
-
-            txtOTP.BackColor = Color.FromArgb(30, 30, 30);
-            txtOTP.ForeColor = Color.White;
-            txtOTP.Font = new Font("Segoe UI", 11, FontStyle.Regular);
-            txtOTP.BorderStyle = BorderStyle.FixedSingle;
-
-            pnlForgotPassword.BackColor = panelBackground;
-            pnllblQuenMatKhau.BackColor = panelBackground;
-            lblTitle.BackColor = panelBackground;
-
-            //   pnlForgotPassword.Size = new Size(430, 520);
-            CenterForgotPanel();
-
-            // -------------------------------------------------------------
-            // 1. TẠO PANEL CHO MẬT KHẨU MỚI (txtNewPassword)
-            // -------------------------------------------------------------
-            Panel newPasswordPanel = new Panel
-            {
-                Left = txtNewPassword.Left,   // Lấy đúng vị trí (168)
-                Top = txtNewPassword.Top,     // Lấy đúng vị trí (167)
-                Width = txtNewPassword.Width, // Lấy đúng chiều rộng (245)
-                Height = 32,
-                BackColor = panelBackground,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            pnlForgotPassword.Controls.Add(newPasswordPanel); // Thêm trực tiếp vào pnlForgotPassword
-
-            Label newPasswordIcon = new Label
-            {
-                Text = "🔒",
-                Font = new Font("Segoe UI Emoji", 10),
-                ForeColor = gold,
-                BackColor = inputColor,
-                Width = 30,
-                Height = 30,
-                TextAlign = ContentAlignment.MiddleCenter
-            };
-            newPasswordPanel.Controls.Add(newPasswordIcon);
-
-            txtNewPassword.Parent = newPasswordPanel;
-            txtNewPassword.BorderStyle = BorderStyle.None;
-            txtNewPassword.BackColor = inputColor;
-            txtNewPassword.ForeColor = Color.White; // Đổi chữ sang màu trắng để nổi bật trên nền tối
-            txtNewPassword.Left = 30;
-            txtNewPassword.Top = 5;
-            txtNewPassword.Width = newPasswordPanel.Width - 62; // Rộng ~ 183px cho ô nhập
-            txtNewPassword.UseSystemPasswordChar = true;
-
-            Button btnShowNewPassword = new Button
-            {
-                Text = "👁",
-                Font = new Font("Segoe UI Emoji", 10),
-                ForeColor = gray,
-                BackColor = inputColor,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Width = 30,
-                Height = 30,
-                Left = newPasswordPanel.Width - 31,
-                Top = 0
-            };
-            btnShowNewPassword.FlatAppearance.BorderSize = 0;
-            newPasswordPanel.Controls.Add(btnShowNewPassword);
-
-            btnShowNewPassword.Click += (sender, e) =>
-            {
-                if (txtNewPassword.UseSystemPasswordChar)
-                {
-                    txtNewPassword.UseSystemPasswordChar = false;
-                    txtNewPassword.PasswordChar = '\0';
-                    btnShowNewPassword.Text = "🙈";
-                }
-                else
-                {
-                    txtNewPassword.UseSystemPasswordChar = true;
-                    btnShowNewPassword.Text = "👁";
-                }
-                txtNewPassword.Focus();
-                txtNewPassword.SelectionStart = txtNewPassword.Text.Length;
-            };
-
-            newPasswordIcon.Click += (sender, e) => { txtNewPassword.Focus(); };
-
-            // -------------------------------------------------------------
-            // 2. TẠO PANEL CHO XÁC NHẬN MẬT KHẨU (txtConfirmPassword)
-            // -------------------------------------------------------------
-            Panel confirmPasswordPanel = new Panel
-            {
-                Left = txtConfirmPassword.Left,   // Lấy đúng vị trí (168)
-                Top = txtConfirmPassword.Top,     // Lấy đúng vị trí (214)
-                Width = txtConfirmPassword.Width, // Lấy đúng chiều rộng (245)
-                Height = 32,
-                BackColor = inputColor,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            pnlForgotPassword.Controls.Add(confirmPasswordPanel);
-
-            Label confirmPasswordIcon = new Label
-            {
-                Text = "🔒",
-                Font = new Font("Segoe UI Emoji", 10),
-                ForeColor = gold,
-                BackColor = inputColor,
-                Width = 30,
-                Height = 30,
-                TextAlign = ContentAlignment.MiddleCenter
-            };
-            confirmPasswordPanel.Controls.Add(confirmPasswordIcon);
-
-            txtConfirmPassword.Parent = confirmPasswordPanel;
-            txtConfirmPassword.BorderStyle = BorderStyle.None;
-            txtConfirmPassword.BackColor = inputColor;
-            txtConfirmPassword.ForeColor = Color.White;
-            txtConfirmPassword.Left = 30;
-            txtConfirmPassword.Top = 5;
-            txtConfirmPassword.Width = confirmPasswordPanel.Width - 62;
-            txtConfirmPassword.UseSystemPasswordChar = true;
-
-            Button btnShowConfirmPassword = new Button
-            {
-                Text = "👁",
-                Font = new Font("Segoe UI Emoji", 10),
-                ForeColor = gray,
-                BackColor = inputColor,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
-                Width = 30,
-                Height = 30,
-                Left = confirmPasswordPanel.Width - 31,
-                Top = 0
-            };
-            btnShowConfirmPassword.FlatAppearance.BorderSize = 0;
-            confirmPasswordPanel.Controls.Add(btnShowConfirmPassword);
-
-            btnShowConfirmPassword.Click += (sender, e) =>
-            {
-                if (txtConfirmPassword.UseSystemPasswordChar)
-                {
-                    txtConfirmPassword.UseSystemPasswordChar = false;
-                    txtConfirmPassword.PasswordChar = '\0';
-                    btnShowConfirmPassword.Text = "🙈";
-                }
-                else
-                {
-                    txtConfirmPassword.UseSystemPasswordChar = true;
-                    btnShowConfirmPassword.Text = "👁";
-                }
-                txtConfirmPassword.Focus();
-                txtConfirmPassword.SelectionStart = txtConfirmPassword.Text.Length;
-            };
-
-            confirmPasswordIcon.Click += (sender, e) => { txtConfirmPassword.Focus(); };
-        }
-
 
         private string HashPassword(string rawData)
         {
@@ -586,9 +704,7 @@ namespace PoolTournament.Forms
                 byte[] bytes = sha256Hash.ComputeHash(Encoding.UTF8.GetBytes(rawData));
                 StringBuilder builder = new StringBuilder();
                 for (int i = 0; i < bytes.Length; i++)
-                {
                     builder.Append(bytes[i].ToString("x2"));
-                }
                 return builder.ToString();
             }
         }
@@ -597,8 +713,8 @@ namespace PoolTournament.Forms
         {
             if (e.KeyCode == Keys.Enter)
             {
-                e.SuppressKeyPress = true; // Chặn tiếng kêu 'beep' mặc định của WinForms khi nhấn Enter
-                btnSendOTP.PerformClick();  // Kích hoạt sự kiện click của nút Gửi OTP
+                e.SuppressKeyPress = true;
+                if (btnSendOTP.Enabled) btnSendOTP.PerformClick();
             }
         }
 
@@ -607,7 +723,7 @@ namespace PoolTournament.Forms
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                btnVerifyOTP.PerformClick(); // Kích hoạt sự kiện click của nút Xác nhận OTP
+                if (btnVerifyOTP.Enabled) btnVerifyOTP.PerformClick();
             }
         }
 
@@ -618,27 +734,14 @@ namespace PoolTournament.Forms
                 e.SuppressKeyPress = true;
                 string newPass = txtNewPassword.Text;
 
-                // Validate cơ bản ngay tại chỗ
-                if (string.IsNullOrWhiteSpace(newPass) || newPass.Length < 6)
+                if (string.IsNullOrWhiteSpace(newPass) || newPass.Length < 6 || !newPass.Any(char.IsLetter) || !newPass.Any(char.IsDigit))
                 {
-                    MessageBox.Show("Mật khẩu phải có ít nhất 6 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show("Mật khẩu phải từ 6 ký tự trở lên, gồm cả chữ cái và chữ số!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     txtNewPassword.Focus();
                     txtNewPassword.SelectAll();
                     return;
                 }
 
-                bool hasLetter = newPass.Any(char.IsLetter);
-                bool hasNumber = newPass.Any(char.IsDigit);
-
-                if (!hasLetter || !hasNumber)
-                {
-                    MessageBox.Show("Mật khẩu phải chứa cả chữ cái và chữ số!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtNewPassword.Focus();
-                    txtNewPassword.SelectAll();
-                    return;
-                }
-
-                // Nếu hợp lệ thì mới chuyển sang ô xác nhận
                 txtConfirmPassword.Focus();
                 txtConfirmPassword.SelectAll();
             }
@@ -649,7 +752,7 @@ namespace PoolTournament.Forms
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                btnResetPassword.PerformClick(); // Kích hoạt sự kiện click của nút Đổi mật khẩu
+                if (btnResetPassword.Enabled) btnResetPassword.PerformClick();
             }
         }
     }

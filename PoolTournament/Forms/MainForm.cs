@@ -1,5 +1,8 @@
 ﻿using PoolTournament.Forms;
 using PoolTournament.Models;
+using Postgrest.Attributes;
+using static Postgrest.Constants;
+using Postgrest.Models;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -8,6 +11,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace PoolTournament
@@ -21,6 +25,10 @@ namespace PoolTournament
         private Button _activeNavButton = null!;
         private Panel? _comingSoonPage;
         private Label? _comingSoonTitle;
+
+        // Trạng thái tải dữ liệu Dashboard từ Supabase
+        private bool _isLoadingStats;
+        private List<TournamentModel> _ongoingTournaments = new();
 
         // Thanh điều hướng
         private sealed class NavItem
@@ -57,11 +65,11 @@ namespace PoolTournament
         {
             InitializeComponent();
 
-            // WinForms Designer chỉ cần khung từ InitializeComponent
             if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
                 return;
 
             ConfigureModernInterface();
+            this.Load += MainForm_Load;
         }
 
         // Constructor nhận User đăng nhập từ LoginForm
@@ -71,9 +79,101 @@ namespace PoolTournament
             ApplyUserInfo();
         }
 
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            foreach (var page in _featurePages.Values)
+            {
+                if (!page.IsDisposed) page.Dispose();
+            }
+            _featurePages.Clear();
+            _navFont?.Dispose();
+            _userMenu?.Dispose();
+            base.OnFormClosed(e);
+        }
+
         // =====================================================
-        // CẬP NHẬT SỐ LIỆU TỔNG QUAN (gọi từ nơi lấy dữ liệu DB)
+        // KẾT NỐI SUPABASE & TẢI SỐ LIỆU TỔNG QUAN
         // =====================================================
+        private async void MainForm_Load(object? sender, EventArgs e)
+        {
+            await RefreshDashboardDataAsync();
+        }
+
+        public async Task RefreshDashboardDataAsync()
+        {
+            if (_isLoadingStats || IsDisposed) return;
+            _isLoadingStats = true;
+
+            try
+            {
+                if (SupabaseClient.Instance == null)
+                    await SupabaseClient.InitializeAsync();
+
+                if (SupabaseClient.Instance == null) return;
+
+                // Chạy song song 4 truy vấn để giảm tổng thời gian chờ mạng
+                var tournamentsTask = LoadTournamentsSafeAsync();
+                var playersCountTask = CountTableSafeAsync<PlayerModel>();
+                var tablesCountTask = CountTableSafeAsync<DashboardTableCountModel>();
+                var matchesCountTask = CountTableSafeAsync<DashboardMatchCountModel>();
+
+                await Task.WhenAll(tournamentsTask, playersCountTask, tablesCountTask, matchesCountTask);
+
+                if (IsDisposed || Disposing) return;
+
+                var tournaments = tournamentsTask.Result;
+                _ongoingTournaments = tournaments
+                    .Where(t => string.Equals(t.Status, "ongoing", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(t => t.StartDate)
+                    .ToList();
+
+                SetDashboardStatistics(
+                    tournaments.Count,
+                    playersCountTask.Result,
+                    tablesCountTask.Result,
+                    matchesCountTask.Result
+                );
+                SetNotificationCount(_ongoingTournaments.Count);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                {
+                    MessageBox.Show($"Không thể tải dữ liệu tổng quan từ Supabase:\n{ex.Message}",
+                        "Lỗi kết nối DB", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                _isLoadingStats = false;
+            }
+        }
+
+        private static async Task<List<TournamentModel>> LoadTournamentsSafeAsync()
+        {
+            try
+            {
+                var res = await SupabaseClient.Instance.From<TournamentModel>().Get();
+                return res.Models ?? new List<TournamentModel>();
+            }
+            catch
+            {
+                return new List<TournamentModel>();
+            }
+        }
+
+        private static async Task<int> CountTableSafeAsync<T>() where T : BaseModel, new()
+        {
+            try
+            {
+                return await SupabaseClient.Instance.From<T>().Count(CountType.Exact);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
         public void SetDashboardStatistics(int tournaments, int players, int tables, int matches)
         {
             if (_stats.Length < 4) return;
@@ -83,7 +183,6 @@ namespace PoolTournament
             _stats[3].Value = matches.ToString("N0", Vi);
         }
 
-        // Số thông báo hiển thị trên chuông (0 = ẩn chấm đỏ)
         public void SetNotificationCount(int count)
         {
             if (_bell != null) _bell.Count = count;
@@ -100,11 +199,11 @@ namespace PoolTournament
             _hero.DisplayName = _currentUser.FullName;
             _userChip.DisplayName = _currentUser.FullName;
             _userChip.Role = role;
-            _miRole.Text = string.IsNullOrWhiteSpace(role) ? "Vai trò: —" : $"Vai trò: {role}";
+            _miRole.Text = string.IsNullOrWhiteSpace(role) ? "Vai trò: -" : $"Vai trò: {role}";
         }
 
         // =====================================================
-        // THANH ĐIỀU HƯỚNG (giống mẫu: icon + nút active + chuông + user)
+        // THANH ĐIỀU HƯỚNG
         // =====================================================
         private void ConfigureModernInterface()
         {
@@ -115,7 +214,6 @@ namespace PoolTournament
             SetDoubleBuffered(pnlMenu);
             SetDoubleBuffered(pnlContent);
 
-            // Header cũ được gộp vào thanh điều hướng, nên ẩn đi
             pnlHeader.Visible = false;
             pnlHeader.Height = 0;
 
@@ -132,7 +230,6 @@ namespace PoolTournament
             };
             pnlContent.BackColor = UiPaint.Bg;
 
-            // ---- Nút điều hướng ----
             _navFont = new Font("Segoe UI Semibold", 9.75F, FontStyle.Bold, GraphicsUnit.Point);
 
             btnHome = new Button { Name = "btnHome" };
@@ -155,18 +252,27 @@ namespace PoolTournament
             };
             _activeNavButton = btnHome;
 
-            // Đăng xuất chuyển vào menu người dùng, nút cũ ẩn đi (vẫn giữ để Designer không lỗi)
             btnLogout.Visible = false;
 
-            // Các nút chưa có form riêng: gắn tạm thông báo
             btnSchedule.Click += btnSchedule_Click;
             btnBracket.Click += btnBracket_Click;
             btnStatistics.Click += btnStatistics_Click;
 
-            // ---- Chuông + user ----
             _bell = new DashBell();
-            _bell.Click += (_, _) => MessageBox.Show("Hiện chưa có thông báo mới.", "Thông báo",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _bell.Click += (_, _) =>
+            {
+                if (_ongoingTournaments.Count == 0)
+                {
+                    MessageBox.Show("Hiện chưa có giải đấu nào đang diễn ra.", "Thông báo",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                string list = string.Join("\n", _ongoingTournaments.Select(t =>
+                    $"• {t.Title} ({t.StartDate:dd/MM/yyyy} - {t.EndDate:dd/MM/yyyy})"));
+                MessageBox.Show($"Các giải đấu đang diễn ra ({_ongoingTournaments.Count}):\n\n{list}",
+                    "Thông báo giải đấu", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
             pnlMenu.Controls.Add(_bell);
 
             _userMenu = BuildUserMenu();
@@ -191,7 +297,7 @@ namespace PoolTournament
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point)
             };
 
-            _miRole = new ToolStripMenuItem("Vai trò: —")
+            _miRole = new ToolStripMenuItem("Vai trò: -")
             {
                 Enabled = false,
                 ForeColor = Color.FromArgb(140, 162, 205)
@@ -256,34 +362,46 @@ namespace PoolTournament
             UiPaint.DrawIcon(g, item.Icon,
                 new RectangleF(item.Pad, (b.Height - iconSize) / 2f, iconSize, iconSize), Color.White);
 
-            var textRect = new Rectangle(item.Pad + iconSize + 9, 0, b.Width - item.Pad - iconSize - 9 - 4, b.Height);
+            int textX = item.Pad + iconSize + 8;
+            var textRect = new Rectangle(textX, 0, Math.Max(10, b.Width - textX - 4), b.Height);
             TextRenderer.DrawText(g, item.Text, _navFont, textRect, Color.White,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
         }
-
         private void LayoutNav()
         {
             if (_navButtons.Length == 0 || _bell == null || _userChip == null) return;
 
-            const int iconW = 20, gapIconText = 9, gap = 8, left = 18, h = 44, rightReserved = 348;
+            const int iconW = 20, gapIconText = 8, left = 16, h = 44;
             int n = _navButtons.Length;
             int top = (pnlMenu.ClientSize.Height - h) / 2;
-            int available = pnlMenu.ClientSize.Width - left - rightReserved;
+
+            // Đo chiều rộng thực tế của cụm chuông + user thay vì gán cứng 348px
+            int rightReserved = _userChip.Width + _bell.Width + 46;
+            int available = Math.Max(300, pnlMenu.ClientSize.Width - left - rightReserved);
 
             var textW = _navButtons
-                .Select(b => TextRenderer.MeasureText(((NavItem)b.Tag!).Text, _navFont).Width)
+                .Select(b => TextRenderer.MeasureText(
+                    ((NavItem)b.Tag!).Text,
+                    _navFont,
+                    Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width + 2)
                 .ToArray();
 
-            int pad = 16;
-            int total = textW.Sum() + n * (iconW + gapIconText + 4) + gap * (n - 1) + 2 * pad * n;
-            if (total > available)
-                pad = Math.Max(8, pad - (int)Math.Ceiling((total - available) / (2.0 * n)));
+            int gap = 8;
+            int pad = 14;
+            int contentSum = textW.Sum() + n * (iconW + gapIconText);
+
+            if (contentSum + gap * (n - 1) + 2 * pad * n > available)
+            {
+                gap = 5;
+                pad = Math.Max(6, (available - contentSum - gap * (n - 1)) / (2 * n));
+            }
 
             int x = left;
             for (int i = 0; i < n; i++)
             {
                 ((NavItem)_navButtons[i].Tag!).Pad = pad;
-                int w = textW[i] + iconW + gapIconText + 4 + 2 * pad;
+                int w = textW[i] + iconW + gapIconText + 2 * pad;
                 _navButtons[i].SetBounds(x, top, w, h);
                 x += w + gap;
             }
@@ -295,7 +413,6 @@ namespace PoolTournament
 
             pnlMenu.Invalidate(true);
         }
-
         private static void SetDoubleBuffered(Control control)
         {
             typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -306,6 +423,7 @@ namespace PoolTournament
         {
             _dashboard.AutoScrollPosition = Point.Empty;
             ShowPage(_dashboard, btnHome);
+            _ = RefreshDashboardDataAsync();
         }
 
         // =====================================================
@@ -335,11 +453,9 @@ namespace PoolTournament
             };
             _dashboard.Controls.Add(_canvas);
 
-            // ---- Banner ----
             _hero = new DashHeroPanel { BackColor = UiPaint.Bg, DisplayName = _currentUser?.FullName };
             _canvas.Controls.Add(_hero);
 
-            // ---- Tổng quan ----
             var gold = UiPaint.Gold;
             var green = Color.FromArgb(70, 205, 150);
             var orange = Color.FromArgb(246, 150, 70);
@@ -359,7 +475,6 @@ namespace PoolTournament
             };
             foreach (var card in _stats) _canvas.Controls.Add(card);
 
-            // ---- Chức năng chính ----
             (_lblModules, _lblModulesSub) = CreateSection("CHỨC NĂNG CHÍNH", "Bấm vào thẻ để mở nhanh từng nghiệp vụ");
             _modules = new[]
             {
@@ -382,11 +497,9 @@ namespace PoolTournament
             };
             foreach (var card in _modules) _canvas.Controls.Add(card);
 
-            // ---- Quy trình ----
             _process = new DashProcessPanel();
             _canvas.Controls.Add(_process);
 
-            // ---- Chân trang ----
             _lblFooter = new Label
             {
                 AutoSize = false,
@@ -445,16 +558,17 @@ namespace PoolTournament
                 _hero.SetBounds(pad, y, w, 220);
                 y += 220 + 28;
 
+                // Căn theo chiều cao thực tế của chữ để không đè nhau khi bật DPI 125%-150%
                 _lblOverview.Location = new Point(pad + 2, y);
-                _lblOverviewSub.Location = new Point(pad + 2, y + 22);
-                y += 54;
+                _lblOverviewSub.Location = new Point(pad + 2, _lblOverview.Bottom + 4);
+                y = _lblOverviewSub.Bottom + 14;
                 for (int i = 0; i < _stats.Length; i++)
-                    _stats[i].Bounds = Cell(pad, w, gap, 4, i, y, 96);
-                y += 96 + 30;
+                    _stats[i].Bounds = Cell(pad, w, gap, 4, i, y, 110);
+                y += 110 + 30;
 
                 _lblModules.Location = new Point(pad + 2, y);
-                _lblModulesSub.Location = new Point(pad + 2, y + 22);
-                y += 54;
+                _lblModulesSub.Location = new Point(pad + 2, _lblModules.Bottom + 4);
+                y = _lblModulesSub.Bottom + 14;
                 for (int i = 0; i < _modules.Length; i++)
                 {
                     int row = i / 4, col = i % 4;
@@ -462,11 +576,12 @@ namespace PoolTournament
                 }
                 y += cardH * 2 + gap + 30;
 
-                _process.SetBounds(pad, y, w, 166);
-                y += 166 + 22;
+                _process.SetBounds(pad, y, w, 184);
+                y += 184 + 22;
 
-                _lblFooter.SetBounds(pad, y, w, 22);
-                y += 22 + 28;
+                int footerH = Math.Max(28, _lblFooter.PreferredHeight + 6);
+                _lblFooter.SetBounds(pad, y, w, footerH);
+                y += footerH + 28;
 
                 _canvas.Size = new Size(w + pad * 2, y);
             }
@@ -596,7 +711,22 @@ namespace PoolTournament
         }
     }
 
-    // Màu nền tối cho menu xổ xuống của user
+    // Model nhẹ chỉ dùng để đếm dòng (HEAD Count) cho Bàn đấu & Trận đấu.
+    // Đổi tên trong [Table("...")] nếu bảng trên Supabase của bạn đặt tên khác (ví dụ: pool_tables, billiard_tables).
+    [Table("tables")]
+    internal sealed class DashboardTableCountModel : BaseModel
+    {
+        [PrimaryKey("id", false)]
+        public Guid Id { get; set; }
+    }
+
+    [Table("matches")]
+    internal sealed class DashboardMatchCountModel : BaseModel
+    {
+        [PrimaryKey("id", false)]
+        public Guid Id { get; set; }
+    }
+
     internal sealed class DarkColorTable : ProfessionalColorTable
     {
         public override Color ToolStripDropDownBackground => Color.FromArgb(11, 26, 64);

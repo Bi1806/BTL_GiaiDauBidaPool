@@ -36,9 +36,7 @@ C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool-main\PoolTournament\obj\Deb
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool-main\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.genruntimeconfig.cache
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool-main\PoolTournament\obj\Debug\net10.0-windows\ref\PoolTournament.dll
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.csproj.AssemblyReference.cache
-C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.User.resources
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.MainForm.resources
-C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.RegisterUser.resources
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.TournamentForm.resources
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.csproj.GenerateResource.cache
 C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.GeneratedMSBuildEditorConfig.editorconfig
@@ -159,3 +157,12 @@ D:\Projects\LapTrinhTrucQuan_BTL\repos\PoolTournament\obj\Debug\net10.0-windows\
 D:\Projects\LapTrinhTrucQuan_BTL\repos\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.pdb
 D:\Projects\LapTrinhTrucQuan_BTL\repos\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.genruntimeconfig.cache
 D:\Projects\LapTrinhTrucQuan_BTL\repos\PoolTournament\obj\Debug\net10.0-windows\ref\PoolTournament.dll
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\bin\Debug\net10.0-windows\img\background.png
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\bin\Debug\net10.0-windows\img\logo.png
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\bin\Debug\net10.0-windows\PoolTournament.runtimeconfig.dev.json
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.Forms.DrawForm.resources
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.Forms.ForgotPasswordForm.resources
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.LoginForm.resources
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.RegisterForm.resources
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.Forms.TableForm.resources
+C:\Users\Acer Nitro\source\repos\BTL_GiaiDauBidaPool\PoolTournament\obj\Debug\net10.0-windows\PoolTournament.WinTheme.resources

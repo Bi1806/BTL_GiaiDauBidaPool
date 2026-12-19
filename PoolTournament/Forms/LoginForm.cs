@@ -1,392 +1,423 @@
+using PoolTournament.Forms;
 using PoolTournament.Models;
 using System;
 using System.Drawing;
-using PoolTournament.Forms;
-using System.Drawing.Drawing2D;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
 
-
 namespace PoolTournament
 {
-
     public partial class LoginForm : Form
     {
+        // Bảng màu Modern Pool Club (Đồng bộ với PlayerForm)
+        private static readonly Color BgFeltDark = Color.FromArgb(10, 28, 22);     // #0A1C16
+        private static readonly Color BgCard = Color.FromArgb(17, 43, 34);         // #112B22
+        private static readonly Color BgInput = Color.FromArgb(8, 22, 17);         // #081611
+        private static readonly Color BorderFelt = Color.FromArgb(34, 76, 60);     // #224C3C
+        private static readonly Color AccentGold = Color.FromArgb(234, 179, 8);    // #EAB308
+        private static readonly Color AccentGoldHover = Color.FromArgb(250, 204, 21);
+        private static readonly Color TextIvory = Color.FromArgb(241, 245, 242);   // #F1F5F2
+        private static readonly Color TextMuted = Color.FromArgb(148, 179, 166);   // #94B3A6
+
         private PictureBox logo;
         private Button btnRegister;
 
         public LoginForm()
         {
             InitializeComponent();
+            this.DoubleBuffered = true;
 
             SetupLoginUI();
-            AddLogo();
-            AddLoginIcons();
 
-            this.Resize += LoginForm_Resize;
+            this.Load += (s, e) => CenterLoginPanel();
+            this.Resize += (s, e) => CenterLoginPanel();
             this.AcceptButton = btnLogin;
-
-            // Đăng ký sự kiện Click cho nút Đăng Nhập
-       //     this.btnLogin.Click += btnLogin_Click;
-
-
         }
 
-        private GraphicsPath GetRoundedPath(Rectangle rect, int radius)
+        protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            GraphicsPath path = new GraphicsPath();
-            path.AddArc(rect.X, rect.Y, radius, radius, 180, 90);
-            path.AddArc(rect.Width - radius - 1, rect.Y, radius, radius, 270, 90);
-            path.AddArc(rect.Width - radius - 1, rect.Height - radius - 1, radius, radius, 0, 90);
-            path.AddArc(rect.X, rect.Height - radius - 1, radius, radius, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
-
-        private void LoginForm_Resize(object sender, EventArgs e)
-        {
-            CenterLoginPanel();
+            if (this.BackgroundImage != null)
+            {
+                this.BackgroundImage.Dispose();
+                this.BackgroundImage = null;
+            }
+            if (logo?.Image != null)
+            {
+                logo.Image.Dispose();
+                logo.Image = null;
+            }
+            base.OnFormClosed(e);
         }
 
         private void CenterLoginPanel()
         {
-            pnlLogin.Left = (this.ClientSize.Width - pnlLogin.Width) / 2;
-            pnlLogin.Top = (this.ClientSize.Height - pnlLogin.Height) / 2;
+            if (pnlLogin == null) return;
+            pnlLogin.Left = Math.Max(16, (this.ClientSize.Width - pnlLogin.Width) / 2);
+            pnlLogin.Top = Math.Max(16, (this.ClientSize.Height - pnlLogin.Height) / 2);
         }
 
-        // ==========================================
-        // THIẾT KẾ GIAO DIỆN
-        // ==========================================
         private void SetupLoginUI()
         {
-            Color gold = Color.FromArgb(255, 193, 7);
-            Color darkBackground = Color.FromArgb(10, 10, 10);
-            Color panelBackground = Color.FromArgb(20, 20, 20);
-
-            this.Text = "POOL TOURNAMENT MANAGEMENT";
-            this.BackColor = darkBackground;
+            this.Text = "Pool Club • Đăng nhập";
+            this.BackColor = BgFeltDark;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.Sizable;
-            this.ControlBox = true;
             this.MaximizeBox = true;
             this.MinimizeBox = true;
-            this.ClientSize = new Size(900, 600);
+            this.ClientSize = new Size(920, 640);
+            this.MinimumSize = new Size(500, 580);
 
-            string backgroundPath = Path.Combine(
-        Application.StartupPath,
-        "..",
-        "..",
-        "..",
-        "img",
-        "background.png"
-    );
+            LoadBackgroundImage();
 
-            backgroundPath = Path.GetFullPath(backgroundPath);
+            pnlLogin.SuspendLayout();
+            pnlLogin.Controls.Clear();
+            pnlLogin.BackColor = BgCard;
+            pnlLogin.BorderStyle = BorderStyle.None;
+            pnlLogin.AutoSize = true;
+            pnlLogin.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            pnlLogin.MinimumSize = new Size(420, 0);
+            pnlLogin.Padding = new Padding(36, 30, 36, 26);
+            pnlLogin.Paint += PnlLogin_Paint;
+            pnlLogin.SizeChanged += (s, e) => CenterLoginPanel();
 
-            if (File.Exists(backgroundPath))
+            TableLayoutPanel tlpCard = new TableLayoutPanel
             {
-                using (Image temp = Image.FromFile(backgroundPath))
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = BgCard,
+                ColumnCount = 1,
+                Location = new Point(36, 30),
+                Margin = new Padding(0)
+            };
+            tlpCard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 348F));
+
+            // 1. Logo (tự ẩn nếu không có file img/logo.png)
+            if (TryCreateLogo(out logo))
+            {
+                AddRow(tlpCard, logo);
+            }
+
+            // 2. Tiêu đề chính
+            lblTitle.Text = "POOL TOURNAMENT";
+            lblTitle.ForeColor = AccentGold;
+            lblTitle.BackColor = BgCard;
+            lblTitle.Font = new Font("Segoe UI", 18F, FontStyle.Bold);
+            lblTitle.AutoSize = true;
+            lblTitle.Dock = DockStyle.Fill;
+            lblTitle.TextAlign = ContentAlignment.MiddleCenter;
+            lblTitle.Margin = new Padding(0, 0, 0, 4);
+            AddRow(tlpCard, lblTitle);
+
+            // 3. Phụ đề
+            lblSubtitle.BorderStyle = BorderStyle.None;
+            lblSubtitle.Text = "Chào mừng bạn quay trở lại hệ thống";
+            lblSubtitle.ForeColor = TextMuted;
+            lblSubtitle.BackColor = BgCard;
+            lblSubtitle.Font = new Font("Segoe UI", 9.5F);
+            lblSubtitle.AutoSize = true;
+            lblSubtitle.Dock = DockStyle.Fill;
+            lblSubtitle.TextAlign = ContentAlignment.MiddleCenter;
+            lblSubtitle.Margin = new Padding(0, 0, 0, 22);
+            AddRow(tlpCard, lblSubtitle);
+
+            // 4. Tên đăng nhập
+            ConfigureFieldLabel(lblUsername, "Tên đăng nhập");
+            AddRow(tlpCard, lblUsername);
+
+            Panel userBox = CreateInputBox(txtUsername, "👤", "Nhập tên đăng nhập...", isPassword: false);
+            userBox.Margin = new Padding(0, 0, 0, 14);
+            AddRow(tlpCard, userBox);
+
+            // 5. Mật khẩu
+            ConfigureFieldLabel(lblPassword, "Mật khẩu");
+            AddRow(tlpCard, lblPassword);
+
+            Panel passBox = CreateInputBox(txtPassword, "🔒", "Nhập mật khẩu...", isPassword: true);
+            passBox.Margin = new Padding(0, 0, 0, 8);
+            AddRow(tlpCard, passBox);
+
+            // 6. Quên mật khẩu (AutoSize để không bao giờ bị cắt chữ theo DPI)
+            btnForgotPassword.AutoSize = true;
+            btnForgotPassword.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            btnForgotPassword.Anchor = AnchorStyles.Right;
+            btnForgotPassword.BackColor = BgCard;
+            btnForgotPassword.ForeColor = TextMuted;
+            btnForgotPassword.Font = new Font("Segoe UI", 9.5F);
+            btnForgotPassword.FlatStyle = FlatStyle.Flat;
+            btnForgotPassword.FlatAppearance.BorderSize = 0;
+            btnForgotPassword.FlatAppearance.MouseOverBackColor = BgCard;
+            btnForgotPassword.FlatAppearance.MouseDownBackColor = BgCard;
+            btnForgotPassword.Padding = new Padding(4, 2, 0, 2);
+            btnForgotPassword.Margin = new Padding(0, 0, 0, 16);
+            btnForgotPassword.Text = "Quên mật khẩu?";
+            btnForgotPassword.Cursor = Cursors.Hand;
+            btnForgotPassword.MouseEnter += (s, e) => btnForgotPassword.ForeColor = AccentGold;
+            btnForgotPassword.MouseLeave += (s, e) => btnForgotPassword.ForeColor = TextMuted;
+            AddRow(tlpCard, btnForgotPassword);
+
+            // 7. Nút Đăng nhập
+            btnLogin.Text = "ĐĂNG NHẬP";
+            btnLogin.BackColor = AccentGold;
+            btnLogin.ForeColor = Color.FromArgb(14, 24, 20);
+            btnLogin.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+            btnLogin.FlatStyle = FlatStyle.Flat;
+            btnLogin.FlatAppearance.BorderSize = 0;
+            btnLogin.FlatAppearance.MouseOverBackColor = AccentGoldHover;
+            btnLogin.Cursor = Cursors.Hand;
+            btnLogin.Dock = DockStyle.Fill;
+            btnLogin.Height = 44;
+            btnLogin.Margin = new Padding(0, 0, 0, 14);
+            AddRow(tlpCard, btnLogin);
+
+            // 8. Nút Đăng ký (AutoSize + căn giữa)
+            btnRegister = new Button
+            {
+                Text = "Chưa có tài khoản? Đăng ký ngay",
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Anchor = AnchorStyles.None,
+                BackColor = BgCard,
+                ForeColor = TextMuted,
+                Font = new Font("Segoe UI", 9.5F),
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Padding = new Padding(6, 4, 6, 4),
+                Margin = new Padding(0)
+            };
+            btnRegister.FlatAppearance.BorderSize = 0;
+            btnRegister.FlatAppearance.MouseOverBackColor = BgCard;
+            btnRegister.FlatAppearance.MouseDownBackColor = BgCard;
+            btnRegister.MouseEnter += (s, e) => btnRegister.ForeColor = AccentGold;
+            btnRegister.MouseLeave += (s, e) => btnRegister.ForeColor = TextMuted;
+            btnRegister.Click += BtnRegister_Click;
+            AddRow(tlpCard, btnRegister);
+
+            pnlLogin.Controls.Add(tlpCard);
+            pnlLogin.ResumeLayout(true);
+            CenterLoginPanel();
+        }
+
+        private static void AddRow(TableLayoutPanel tlp, Control control)
+        {
+            int rowIndex = tlp.RowCount;
+            tlp.RowCount = rowIndex + 1;
+            tlp.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tlp.Controls.Add(control, 0, rowIndex);
+        }
+
+        private void PnlLogin_Paint(object sender, PaintEventArgs e)
+        {
+            // Viền phẳng 1px + thanh vàng đồng 3px trên đỉnh thẻ (không cấp phát Path/Gradient)
+            using (var borderPen = new Pen(BorderFelt, 1))
+            {
+                e.Graphics.DrawRectangle(borderPen, 0, 0, pnlLogin.Width - 1, pnlLogin.Height - 1);
+            }
+            using (var goldBrush = new SolidBrush(AccentGold))
+            {
+                e.Graphics.FillRectangle(goldBrush, 0, 0, pnlLogin.Width, 3);
+            }
+        }
+
+        private void LoadBackgroundImage()
+        {
+            string[] candidates =
+            {
+                Path.Combine(Application.StartupPath, "img", "background.png"),
+                Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "..", "..", "img", "background.png"))
+            };
+
+            foreach (string path in candidates)
+            {
+                if (!File.Exists(path)) continue;
+                using (Image temp = Image.FromFile(path))
                 {
                     this.BackgroundImage = new Bitmap(temp);
                 }
-
                 this.BackgroundImageLayout = ImageLayout.Stretch;
+                break;
             }
-
-            pnlLogin.BackColor = panelBackground;
-            pnlLogin.Size = new Size(430, 520);
-            CenterLoginPanel();
-
-            lblTitle.Text = "POOL TOURNAMENT";
-            lblTitle.ForeColor = gold;
-            lblTitle.Font = new Font("Segoe UI", 20, FontStyle.Bold);
-            lblTitle.AutoSize = false;
-            lblTitle.Width = 380;
-            lblTitle.Height = 50;
-            lblTitle.Left = 25;
-            lblTitle.Top = 120;
-            lblTitle.TextAlign = ContentAlignment.MiddleCenter;
-            pnlLogin.Controls.Add(lblTitle);
-
-            lblSubtitle.Text = "Chào mừng bạn quay trở lại!";
-            lblSubtitle.ForeColor = Color.FromArgb(180, 180, 180);
-            lblSubtitle.Font = new Font("Segoe UI", 10, FontStyle.Regular);
-            lblSubtitle.TextAlign = ContentAlignment.MiddleCenter;
-            lblSubtitle.AutoSize = false;
-            lblSubtitle.Width = 380;
-            lblSubtitle.Height = 30;
-            lblSubtitle.Left = 25;
-            lblSubtitle.Top = 170;
-            pnlLogin.Controls.Add(lblSubtitle);
-
-            lblUsername.Text = "Tên đăng nhập:";
-            lblUsername.ForeColor = gold;
-            lblUsername.Font = new Font("Segoe UI", 10, FontStyle.Regular);
-            lblUsername.AutoSize = false;
-            lblUsername.Width = 330;
-            lblUsername.Height = 25;
-            lblUsername.Left = 50;
-            lblUsername.Top = 220;
-
-            txtUsername.BackColor = Color.FromArgb(30, 30, 30);
-            txtUsername.ForeColor = Color.White;
-            txtUsername.Font = new Font("Segoe UI", 11, FontStyle.Regular);
-            txtUsername.BorderStyle = BorderStyle.FixedSingle;
-            txtUsername.Width = 330;
-            txtUsername.Left = 50;
-            txtUsername.Top = 245;
-            txtUsername.Height = 40;
-            txtUsername.PlaceholderText = "Nhập tên đăng nhập...";
-
-            lblPassword.Text = "Mật khẩu:";
-            lblPassword.ForeColor = gold;
-            lblPassword.Font = new Font("Segoe UI", 10, FontStyle.Regular);
-            lblPassword.AutoSize = false;
-            lblPassword.Width = 330;
-            lblPassword.Height = 25;
-            lblPassword.Left = 50;
-            lblPassword.Top = 300;
-
-            txtPassword.BackColor = Color.FromArgb(30, 30, 30);
-            txtPassword.ForeColor = Color.White;
-            txtPassword.Font = new Font("Segoe UI", 11, FontStyle.Regular);
-            txtPassword.BorderStyle = BorderStyle.FixedSingle;
-            txtPassword.PlaceholderText = "Nhập mật khẩu...";
-            txtPassword.UseSystemPasswordChar = true; // SỬA ĐỂ HIỂN THỊ DẠNG MẬT KHẨU CHUẨN
-                                                      //  txtPassword.PasswordChar = '●';
-            txtPassword.Width = 330;
-            txtPassword.Left = 50;
-            txtPassword.Top = 325;
-            txtPassword.Height = 40;
-
-            //Sửa để khớp vs giao diện vị trí
-            btnForgotPassword.AutoSize = false;
-            btnForgotPassword.Width = 150;
-            btnForgotPassword.Height = 25;
-            btnForgotPassword.Left = 230; // Mép phải bằng với txtPassword (50 + 330 - 150)
-            btnForgotPassword.Top = 370;  // Ngay trên nút Đăng nhập (Top 390)
-            btnForgotPassword.ForeColor = gold;
-            btnForgotPassword.TextAlign = ContentAlignment.MiddleRight;
-            btnForgotPassword.Cursor = Cursors.Hand;
-            pnlLogin.Controls.Add(btnForgotPassword);
-
-            btnLogin.Text = "ĐĂNG NHẬP";
-            btnLogin.BackColor = gold;
-            btnLogin.ForeColor = Color.Black;
-            btnLogin.Font = new Font("Segoe UI", 11, FontStyle.Bold);
-            btnLogin.FlatStyle = FlatStyle.Flat;
-            btnLogin.FlatAppearance.BorderSize = 0;
-            btnLogin.Cursor = Cursors.Hand;
-            btnLogin.Width = 330;
-            btnLogin.Height = 45;
-            btnLogin.Left = 50;
-            btnLogin.Top = 400;
-
-            btnLogin.MouseEnter += BtnLogin_MouseEnter;
-            btnLogin.MouseLeave += BtnLogin_MouseLeave;
-
-            pnlLogin.Region = new Region(GetRoundedPath(new Rectangle(0, 0, pnlLogin.Width, pnlLogin.Height), 20));
-            btnLogin.Region = new Region(GetRoundedPath(new Rectangle(0, 0, btnLogin.Width, btnLogin.Height), 10));
-
-            txtUsername.Enter += (s, e) => { txtUsername.BackColor = Color.FromArgb(45, 45, 45); };
-            txtUsername.Leave += (s, e) => { txtUsername.BackColor = Color.FromArgb(32, 32, 32); };
-
-            txtPassword.Enter += (s, e) => { txtPassword.BackColor = Color.FromArgb(45, 45, 45); };
-            txtPassword.Leave += (s, e) => { txtPassword.BackColor = Color.FromArgb(32, 32, 32); };
-
-            btnRegister = new Button();
-            btnRegister.Text = "Chưa có tài khoản? Đăng ký";
-            btnRegister.BackColor = Color.Transparent;
-            btnRegister.ForeColor = Color.FromArgb(255, 193, 7);
-            btnRegister.Font = new Font("Segoe UI", 9);
-            btnRegister.FlatStyle = FlatStyle.Flat;
-            btnRegister.FlatAppearance.BorderSize = 0;
-            btnRegister.Cursor = Cursors.Hand;
-            btnRegister.Width = 330;
-            btnRegister.Height = 30;
-            btnRegister.Left = 50;
-            btnRegister.Top = 445;
-            btnRegister.Click += BtnRegister_Click;
-
-            pnlLogin.Controls.Add(btnRegister);
         }
 
-        private void AddLogo()
+        private bool TryCreateLogo(out PictureBox pic)
         {
-            string logoPath = Path.Combine(Application.StartupPath, "img", "logo.png");
-            if (!File.Exists(logoPath)) return;
-
-            logo = new PictureBox();
-            using (Image temp = Image.FromFile(logoPath))
+            pic = null;
+            string[] candidates =
             {
-                logo.Image = new Bitmap(temp);
-            }
-            logo.SizeMode = PictureBoxSizeMode.Zoom;
-            logo.Width = 90;
-            logo.Height = 90;
-            logo.Left = (pnlLogin.Width - logo.Width) / 2;
-            logo.Top = 20;
-            logo.BackColor = Color.Transparent;
-            pnlLogin.Controls.Add(logo);
-            logo.BringToFront();
-        }
-
-        private void AddLoginIcons()
-        {
-            Color gold = Color.FromArgb(255, 193, 7);
-            Color inputColor = Color.FromArgb(30, 30, 30);
-            Color gray = Color.FromArgb(180, 180, 180);
-
-            Panel usernamePanel = new Panel();
-            usernamePanel.Left = txtUsername.Left;
-            usernamePanel.Top = txtUsername.Top;
-            usernamePanel.Width = 330;
-            usernamePanel.Height = 40;
-            usernamePanel.BackColor = inputColor;
-            usernamePanel.BorderStyle = BorderStyle.FixedSingle;
-            pnlLogin.Controls.Add(usernamePanel);
-
-            Label userIcon = new Label();
-            userIcon.Text = "👤";
-            userIcon.Font = new Font("Segoe UI Emoji", 11);
-            userIcon.ForeColor = gold;
-            userIcon.BackColor = inputColor;
-            userIcon.Width = 35;
-            userIcon.Height = 38;
-            userIcon.TextAlign = ContentAlignment.MiddleCenter;
-            usernamePanel.Controls.Add(userIcon);
-
-            txtUsername.Parent = usernamePanel;
-            txtUsername.BorderStyle = BorderStyle.None;
-            txtUsername.Left = 35;
-            txtUsername.Top = 0;
-            txtUsername.Width = 293;
-            txtUsername.Height = 38;
-
-            Panel passwordPanel = new Panel();
-            passwordPanel.Left = txtPassword.Left;
-            passwordPanel.Top = txtPassword.Top;
-            passwordPanel.Width = 330;
-            passwordPanel.Height = 40;
-            passwordPanel.BackColor = inputColor;
-            passwordPanel.BorderStyle = BorderStyle.FixedSingle;
-            pnlLogin.Controls.Add(passwordPanel);
-
-            Label passwordIcon = new Label();
-            passwordIcon.Text = "🔒";
-            passwordIcon.Font = new Font("Segoe UI Emoji", 10);
-            passwordIcon.ForeColor = gold;
-            passwordIcon.BackColor = inputColor;
-            passwordIcon.Width = 35;
-            passwordIcon.Height = 38;
-            passwordIcon.TextAlign = ContentAlignment.MiddleCenter;
-            passwordPanel.Controls.Add(passwordIcon);
-
-            txtPassword.Parent = passwordPanel;
-            txtPassword.BorderStyle = BorderStyle.None;
-            txtPassword.Left = 35;
-            txtPassword.Top = 0;
-            txtPassword.Width = 255;
-            txtPassword.Height = 38;
-
-            Button btnShowPassword = new Button();
-            btnShowPassword.Text = "👁";
-            btnShowPassword.Font = new Font("Segoe UI Emoji", 10);
-            btnShowPassword.ForeColor = gray;
-            btnShowPassword.BackColor = inputColor;
-            btnShowPassword.FlatStyle = FlatStyle.Flat;
-            btnShowPassword.FlatAppearance.BorderSize = 0;
-            btnShowPassword.Cursor = Cursors.Hand;
-            btnShowPassword.Width = 35;
-            btnShowPassword.Height = 36;
-            btnShowPassword.Left = 290;
-            btnShowPassword.Top = 1;
-            passwordPanel.Controls.Add(btnShowPassword);
-
-            btnShowPassword.Click += (sender, e) =>
-            {
-                if (txtPassword.UseSystemPasswordChar)
-                {
-                    txtPassword.UseSystemPasswordChar = false;
-                    txtPassword.PasswordChar = '\0';
-                    btnShowPassword.Text = "🙈";
-                }
-                else
-                {
-                    txtPassword.UseSystemPasswordChar = true;
-                    btnShowPassword.Text = "👁";
-                }
-                txtPassword.Focus();
-                txtPassword.SelectionStart = txtPassword.Text.Length;
+                Path.Combine(Application.StartupPath, "img", "logo.png"),
+                Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "..", "..", "img", "logo.png"))
             };
 
-            passwordIcon.Click += (sender, e) => { txtPassword.Focus(); };
+            foreach (string path in candidates)
+            {
+                if (!File.Exists(path)) continue;
+                pic = new PictureBox
+                {
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Size = new Size(76, 76),
+                    Anchor = AnchorStyles.None,
+                    BackColor = BgCard,
+                    Margin = new Padding(0, 0, 0, 12)
+                };
+                using (Image temp = Image.FromFile(path))
+                {
+                    pic.Image = new Bitmap(temp);
+                }
+                return true;
+            }
+            return false;
         }
 
-        private void BtnLogin_MouseEnter(object sender, EventArgs e)
+        private void ConfigureFieldLabel(Label lbl, string text)
         {
-            btnLogin.BackColor = Color.FromArgb(255, 210, 50);
+            lbl.Text = text;
+            lbl.ForeColor = TextIvory;
+            lbl.BackColor = BgCard;
+            lbl.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+            lbl.AutoSize = true;
+            lbl.Anchor = AnchorStyles.Left;
+            lbl.Margin = new Padding(0, 0, 0, 6);
         }
 
-        private void BtnLogin_MouseLeave(object sender, EventArgs e)
+        private Panel CreateInputBox(TextBox textBox, string iconGlyph, string placeholder, bool isPassword)
         {
-            btnLogin.BackColor = Color.FromArgb(255, 193, 7);
+            textBox.BackColor = BgInput;
+            textBox.ForeColor = TextIvory;
+            textBox.Font = new Font("Segoe UI", 10.5F);
+            textBox.BorderStyle = BorderStyle.None;
+            textBox.PlaceholderText = placeholder;
+            textBox.UseSystemPasswordChar = isPassword;
+
+            int boxHeight = Math.Max(40, textBox.PreferredHeight + 16);
+
+            Panel borderPanel = new Panel
+            {
+                BackColor = BorderFelt,
+                Padding = new Padding(1),
+                Dock = DockStyle.Fill,
+                Height = boxHeight
+            };
+
+            Panel innerPanel = new Panel
+            {
+                BackColor = BgInput,
+                Dock = DockStyle.Fill
+            };
+            borderPanel.Controls.Add(innerPanel);
+
+            Label icon = new Label
+            {
+                Text = iconGlyph,
+                Font = new Font("Segoe UI Emoji", 10F),
+                ForeColor = AccentGold,
+                BackColor = BgInput,
+                Dock = DockStyle.Left,
+                Width = 36,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.IBeam
+            };
+            icon.Click += (s, e) => textBox.Focus();
+
+            Panel txtHost = new Panel
+            {
+                BackColor = BgInput,
+                Dock = DockStyle.Fill
+            };
+            txtHost.Controls.Add(textBox);
+
+            void CenterTextBox()
+            {
+                textBox.SetBounds(
+                    4,
+                    Math.Max(0, (txtHost.Height - textBox.PreferredHeight) / 2),
+                    Math.Max(20, txtHost.Width - 10),
+                    textBox.PreferredHeight
+                );
+            }
+            txtHost.Resize += (s, e) => CenterTextBox();
+            txtHost.Layout += (s, e) => CenterTextBox();
+
+            // Thứ tự Add cho Dock: Fill trước, Left/Right sau
+            innerPanel.Controls.Add(txtHost);
+
+            if (isPassword)
+            {
+                Button btnToggle = new Button
+                {
+                    Text = "👁",
+                    Font = new Font("Segoe UI Emoji", 9.5F),
+                    ForeColor = TextMuted,
+                    BackColor = BgInput,
+                    FlatStyle = FlatStyle.Flat,
+                    Dock = DockStyle.Right,
+                    Width = 38,
+                    Cursor = Cursors.Hand,
+                    TabStop = false
+                };
+                btnToggle.FlatAppearance.BorderSize = 0;
+                btnToggle.FlatAppearance.MouseOverBackColor = BgCard;
+                btnToggle.Click += (s, e) =>
+                {
+                    if (textBox.UseSystemPasswordChar)
+                    {
+                        textBox.UseSystemPasswordChar = false;
+                        textBox.PasswordChar = '\0';
+                        btnToggle.Text = "🙈";
+                    }
+                    else
+                    {
+                        textBox.UseSystemPasswordChar = true;
+                        btnToggle.Text = "👁";
+                    }
+                    textBox.Focus();
+                    textBox.SelectionStart = textBox.Text.Length;
+                };
+                innerPanel.Controls.Add(btnToggle);
+            }
+
+            innerPanel.Controls.Add(icon);
+
+            textBox.Enter += (s, e) => borderPanel.BackColor = AccentGold;
+            textBox.Leave += (s, e) => borderPanel.BackColor = BorderFelt;
+
+            return borderPanel;
         }
 
         private void BtnRegister_Click(object sender, EventArgs e)
         {
-            RegisterForm registerForm = new RegisterForm();
-            registerForm.ShowDialog();
+            using (RegisterForm registerForm = new RegisterForm())
+            {
+                registerForm.ShowDialog();
+            }
         }
 
         // ==========================================
         // XỬ LÝ ĐĂNG NHẬP VỚI SUPABASE
         // ==========================================
-
         private async void btnLogin_Click(object sender, EventArgs e)
         {
             string username = txtUsername.Text.Trim();
             string password = txtPassword.Text;
 
-            // Kiểm tra tên đăng nhập
             if (string.IsNullOrWhiteSpace(username))
             {
-                MessageBox.Show(
-                    "Vui lòng nhập tên đăng nhập!",
-                    "Thông báo",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning
-                );
-
+                MessageBox.Show("Vui lòng nhập tên đăng nhập!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtUsername.Focus();
                 return;
             }
-
-            // Kiểm tra mật khẩu
             if (string.IsNullOrWhiteSpace(password))
             {
-                MessageBox.Show(
-                    "Vui lòng nhập mật khẩu!",
-                    "Thông báo",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning
-                );
-
+                MessageBox.Show("Vui lòng nhập mật khẩu!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtPassword.Focus();
                 return;
             }
-
-            // 2. Kiểm tra độ dài tối thiểu (BỔ SUNG)
             if (username.Length < 3)
             {
                 MessageBox.Show("Tên đăng nhập phải có ít nhất 3 ký tự!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtUsername.Focus();
                 return;
             }
-
             if (password.Length < 6)
             {
                 MessageBox.Show("Mật khẩu phải có ít nhất 6 ký tự!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -394,88 +425,47 @@ namespace PoolTournament
                 return;
             }
 
-
-            // Khóa nút đăng nhập
             btnLogin.Enabled = false;
             btnLogin.Text = "ĐANG XỬ LÝ...";
 
             try
             {
-                // ==========================================
-                // KHỞI TẠO SUPABASE
-                // ==========================================
-
                 await SupabaseClient.InitializeAsync();
-
                 if (SupabaseClient.Instance == null)
-                {
                     throw new Exception("Supabase chưa được khởi tạo.");
-                }
-
-                // ==========================================
-                // BĂM MẬT KHẨU
-                // ==========================================
 
                 string hashedPassword = HashPassword(password);
 
-                // ==========================================
-                // KIỂM TRA TÀI KHOẢN
-                // ==========================================
-
                 var response = await SupabaseClient.Instance
                     .From<User>()
-                    .Where(x =>
-                        x.Username == username &&
-                        x.PasswordHash == hashedPassword
-                    )
+                    .Where(x => x.Username == username && x.PasswordHash == hashedPassword)
                     .Get();
 
                 var currentUser = response.Model;
 
-                // ==========================================
-                // ĐĂNG NHẬP THÀNH CÔNG
-                // ==========================================
-
                 if (currentUser != null)
                 {
                     MessageBox.Show(
-                        $"Đăng nhập thành công!\n" +
-                        $"Xin chào: {currentUser.FullName} ({currentUser.Role?.ToUpper()})",
+                        $"Đăng nhập thành công!\nXin chào: {currentUser.FullName} ({currentUser.Role?.ToUpper()})",
                         "Thông báo",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information
                     );
 
                     MainForm mainForm = new MainForm(currentUser);
-
                     mainForm.Show();
-
                     this.Hide();
                 }
                 else
                 {
-                    MessageBox.Show(
-                        "Tên đăng nhập hoặc mật khẩu không chính xác!",
-                        "Lỗi",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error
-                    );
-
+                    MessageBox.Show("Tên đăng nhập hoặc mật khẩu không chính xác!", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     txtPassword.Clear();
                     txtPassword.Focus();
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    "Đã xảy ra lỗi!\n\n" +
-                    "Loại lỗi: " + ex.GetType().Name + "\n\n" +
-                    "Chi tiết:\n" + ex.Message + "\n\n" +
-                    "Vị trí lỗi:\n" + ex.StackTrace,
-                    "Lỗi",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
-                );
+                MessageBox.Show($"Đã xảy ra lỗi:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -484,36 +474,24 @@ namespace PoolTournament
             }
         }
 
-
-        // ==========================================
-        // HÀM BĂM MẬT KHẨU SHA256
-        // ==========================================
-
         private string HashPassword(string rawData)
         {
             using (SHA256 sha256Hash = SHA256.Create())
             {
-                byte[] bytes =
-                    sha256Hash.ComputeHash(
-                        Encoding.UTF8.GetBytes(rawData)
-                    );
-
+                byte[] bytes = sha256Hash.ComputeHash(Encoding.UTF8.GetBytes(rawData));
                 StringBuilder builder = new StringBuilder();
-
                 for (int i = 0; i < bytes.Length; i++)
-                {
                     builder.Append(bytes[i].ToString("x2"));
-                }
-
                 return builder.ToString();
             }
         }
 
         private void btnForgotPassword_Click(object sender, EventArgs e)
         {
-            ForgotPasswordForm forgotForm = new ForgotPasswordForm();
-            forgotForm.ShowDialog(); // Hiển thị dưới dạng hộp thoại
-
+            using (ForgotPasswordForm forgotForm = new ForgotPasswordForm())
+            {
+                forgotForm.ShowDialog();
+            }
         }
     }
 }

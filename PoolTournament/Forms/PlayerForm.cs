@@ -1,8 +1,13 @@
 ﻿using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using PoolTournament.Models;
@@ -11,26 +16,81 @@ namespace PoolTournament
 {
     public partial class PlayerForm : Form
     {
+        private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        private static readonly ConcurrentDictionary<string, byte[]> _avatarCache = new ConcurrentDictionary<string, byte[]>();
+
+        // Regex chuẩn: SĐT bắt đầu bằng 0 và đúng 10 chữ số
+        private static readonly Regex PhoneRegex = new Regex(@"^0\d{9}$", RegexOptions.Compiled);
+        // Regex chuẩn: Chỉ nhận @gmail.com, không có 2 dấu chấm liên tiếp, không chấm đầu/cuối phần tên
+        private static readonly Regex GmailRegex = new Regex(@"^[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)*@gmail\.com$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private List<PlayerModel> _allPlayersCache = new List<PlayerModel>();
+        private List<TournamentModel> _allTournamentsCache = new List<TournamentModel>();
+        private CancellationTokenSource _selectionCts;
         private Guid? _selectedPlayerId = null;
         private string _selectedLocalImagePath = null;
+        private bool _suppressSelectionChanged = false;
 
         public PlayerForm()
         {
             InitializeComponent();
+            EnableDoubleBuffer(dgvPlayers);
+            EnableDoubleBuffer(dgvTournaments);
+
+            // Chặn nhập chữ cái trực tiếp ở ô Số điện thoại
+            txtPhone.KeyPress += TxtPhone_KeyPress;
+
             this.Load += PlayerForm_Load;
+            this.Resize += (s, e) => ApplySplitterRatio();
+        }
+
+        private static void EnableDoubleBuffer(Control c)
+        {
+            typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.SetValue(c, true, null);
+        }
+
+        private void ApplySplitterRatio()
+        {
+            if (splitContainer == null || splitContainer.Width < 860) return;
+
+            const int min1 = 560;
+            const int min2 = 280;
+            int max = splitContainer.Width - min2 - splitContainer.SplitterWidth;
+            if (max < min1) return;
+
+            splitContainer.Panel1MinSize = min1;
+            splitContainer.Panel2MinSize = min2;
+
+            int want = (int)(splitContainer.Width * 0.62);
+            splitContainer.SplitterDistance = Math.Clamp(want, min1, max);
         }
 
         private async void PlayerForm_Load(object sender, EventArgs e)
         {
+            ApplySplitterRatio();
             try
             {
-                await SupabaseClient.InitializeAsync();
-                await LoadPlayerDataAsync();
+                if (SupabaseClient.Instance == null)
+                    await SupabaseClient.InitializeAsync();
+
+                var playersTask = LoadPlayerDataAsync();
+                var toursTask = LoadAllTournamentsCacheAsync();
+                await Task.WhenAll(playersTask, toursTask);
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Khởi tạo kết nối Supabase thất bại: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            _selectionCts?.Cancel();
+            _selectionCts?.Dispose();
+            picAvatar.Image?.Dispose();
+            picAvatar.Image = null;
+            base.OnFormClosed(e);
         }
 
         #region Chọn Ảnh & Upload Supabase Storage
@@ -48,19 +108,32 @@ namespace PoolTournament
                     txtAvatarUrl.Text = Path.GetFileName(_selectedLocalImagePath);
 
                     byte[] imageBytes = File.ReadAllBytes(_selectedLocalImagePath);
-                    using (MemoryStream ms = new MemoryStream(imageBytes))
-                    {
-                        if (picAvatar.Image != null) picAvatar.Image.Dispose();
-                        picAvatar.Image = new Bitmap(ms); // Dùng new Bitmap thay vì Image.FromStream
-                    }
+                    SetAvatarImage(imageBytes);
                 }
             }
+        }
+
+        private void SetAvatarImage(byte[] imageBytes)
+        {
+            var oldImg = picAvatar.Image;
+            if (imageBytes == null || imageBytes.Length == 0)
+            {
+                picAvatar.Image = null;
+                oldImg?.Dispose();
+                return;
+            }
+
+            using (var ms = new MemoryStream(imageBytes))
+            {
+                picAvatar.Image = new Bitmap(ms);
+            }
+            oldImg?.Dispose();
         }
 
         private async Task<string> UploadAvatarToSupabaseAsync(string localFilePath)
         {
             if (string.IsNullOrEmpty(localFilePath) || !File.Exists(localFilePath))
-                return txtAvatarUrl.Text.Trim(); // Giữ nguyên URL cũ nếu không chọn file mới từ máy
+                return txtAvatarUrl.Text.Trim();
 
             try
             {
@@ -68,16 +141,15 @@ namespace PoolTournament
                 string extension = Path.GetExtension(localFilePath);
                 string fileName = $"avatar_{Guid.NewGuid()}{extension}";
 
-                // Upload file lên bucket 'Avatar'
                 await SupabaseClient.Instance.Storage
                     .From("Avatar")
                     .Upload(fileBytes, fileName, new Supabase.Storage.FileOptions { Upsert = true });
 
-                // Lấy URL công khai
                 string publicUrl = SupabaseClient.Instance.Storage
                     .From("Avatar")
                     .GetPublicUrl(fileName);
 
+                _avatarCache[publicUrl] = fileBytes;
                 return publicUrl;
             }
             catch (Exception ex)
@@ -87,67 +159,56 @@ namespace PoolTournament
             }
         }
 
-        // Hàm hỗ trợ tải ảnh từ Link HTTPS mượt mà không bị lỗi
-        private async Task LoadImageFromUrlAsync(string url)
+        private async Task LoadImageFromUrlAsync(string url, CancellationToken token)
         {
-            if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http"))
+            if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                if (picAvatar.Image != null) picAvatar.Image.Dispose();
-                picAvatar.Image = null;
+                SetAvatarImage(null);
+                return;
+            }
+
+            if (_avatarCache.TryGetValue(url, out byte[] cachedBytes))
+            {
+                SetAvatarImage(cachedBytes);
                 return;
             }
 
             try
             {
-                using (HttpClient client = new HttpClient())
-                {
-                    byte[] imageBytes = await client.GetByteArrayAsync(url);
-                    using (MemoryStream ms = new MemoryStream(imageBytes))
-                    {
-                        if (picAvatar.Image != null) picAvatar.Image.Dispose();
-                        // Dùng new Bitmap(ms) để copy hoàn toàn dữ liệu ảnh vào bộ nhớ
-                        picAvatar.Image = new Bitmap(ms);
-                    }
-                }
+                byte[] imageBytes = await _httpClient.GetByteArrayAsync(url, token);
+                if (token.IsCancellationRequested) return;
+
+                _avatarCache[url] = imageBytes;
+                SetAvatarImage(imageBytes);
             }
+            catch (OperationCanceledException) { }
             catch
             {
-                if (picAvatar.Image != null) picAvatar.Image.Dispose();
-                picAvatar.Image = null;
+                if (!token.IsCancellationRequested) SetAvatarImage(null);
             }
         }
+
         #endregion
 
-        #region Tải & Thao tác dữ liệu Supabase
+        #region CRUD & Tìm kiếm dữ liệu Supabase
 
-        private async Task LoadPlayerDataAsync()
+        private async Task LoadAllTournamentsCacheAsync()
+        {
+            if (SupabaseClient.Instance == null) return;
+            var tourRes = await SupabaseClient.Instance.From<TournamentModel>().Get();
+            _allTournamentsCache = tourRes.Models ?? new List<TournamentModel>();
+        }
+
+        private async Task LoadPlayerDataAsync(Guid? selectPlayerId = null)
         {
             try
             {
                 if (SupabaseClient.Instance == null) return;
 
                 var response = await SupabaseClient.Instance.From<PlayerModel>().Get();
-                var players = response.Models;
+                _allPlayersCache = response.Models ?? new List<PlayerModel>();
 
-                dgvPlayers.DataSource = players.Select(p => new
-                {
-                    Id = p.Id,
-                    FullName = p.FullName,
-                    Phone = p.Phone,
-                    Email = p.Email,
-                    RankLevel = p.RankLevel,
-                    Status = p.Status,
-                    AvatarUrl = p.AvatarUrl
-                }).ToList();
-
-                if (dgvPlayers.Columns["Id"] != null) dgvPlayers.Columns["Id"].Visible = false;
-                if (dgvPlayers.Columns["AvatarUrl"] != null) dgvPlayers.Columns["AvatarUrl"].Visible = false;
-
-                if (dgvPlayers.Columns["FullName"] != null) dgvPlayers.Columns["FullName"].HeaderText = "Họ và Tên";
-                if (dgvPlayers.Columns["Phone"] != null) dgvPlayers.Columns["Phone"].HeaderText = "Số điện thoại";
-                if (dgvPlayers.Columns["Email"] != null) dgvPlayers.Columns["Email"].HeaderText = "Email";
-                if (dgvPlayers.Columns["RankLevel"] != null) dgvPlayers.Columns["RankLevel"].HeaderText = "Hạng";
-                if (dgvPlayers.Columns["Status"] != null) dgvPlayers.Columns["Status"].HeaderText = "Trạng thái";
+                ApplyPlayerFilter(selectPlayerId);
             }
             catch (Exception ex)
             {
@@ -155,124 +216,167 @@ namespace PoolTournament
             }
         }
 
-        private async Task LoadPlayerTournamentsAsync(Guid playerId)
+        private void TxtSearch_TextChanged(object sender, EventArgs e)
+        {
+            ApplyPlayerFilter(_selectedPlayerId);
+        }
+
+        private void ApplyPlayerFilter(Guid? selectPlayerId = null)
+        {
+            string keyword = txtSearch?.Text?.Trim() ?? string.Empty;
+            IEnumerable<PlayerModel> filtered = _allPlayersCache;
+
+            if (!string.IsNullOrEmpty(keyword))
+            {
+                filtered = _allPlayersCache.Where(p =>
+                    (!string.IsNullOrEmpty(p.FullName) && p.FullName.Contains(keyword, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrEmpty(p.Phone) && p.Phone.Contains(keyword, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrEmpty(p.Email) && p.Email.Contains(keyword, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            var displayList = filtered.Select(p => new
+            {
+                p.Id,
+                p.FullName,
+                p.Phone,
+                p.Email,
+                p.RankLevel,
+                p.Status,
+                p.AvatarUrl
+            }).ToList();
+
+            _suppressSelectionChanged = true;
+            dgvPlayers.SuspendLayout();
+            dgvPlayers.DataSource = displayList;
+
+            if (dgvPlayers.Columns["Id"] != null) dgvPlayers.Columns["Id"].Visible = false;
+            if (dgvPlayers.Columns["AvatarUrl"] != null) dgvPlayers.Columns["AvatarUrl"].Visible = false;
+            if (dgvPlayers.Columns["FullName"] != null) dgvPlayers.Columns["FullName"].HeaderText = "Họ và Tên";
+            if (dgvPlayers.Columns["Phone"] != null) dgvPlayers.Columns["Phone"].HeaderText = "Số điện thoại";
+            if (dgvPlayers.Columns["Email"] != null) dgvPlayers.Columns["Email"].HeaderText = "Email";
+            if (dgvPlayers.Columns["RankLevel"] != null) dgvPlayers.Columns["RankLevel"].HeaderText = "Hạng";
+            if (dgvPlayers.Columns["Status"] != null) dgvPlayers.Columns["Status"].HeaderText = "Trạng thái";
+
+            dgvPlayers.ClearSelection();
+            dgvPlayers.ResumeLayout();
+            _suppressSelectionChanged = false;
+
+            if (selectPlayerId.HasValue)
+            {
+                foreach (DataGridViewRow row in dgvPlayers.Rows)
+                {
+                    if (row.Cells["Id"].Value is Guid id && id == selectPlayerId.Value)
+                    {
+                        row.Selected = true;
+                        dgvPlayers.CurrentCell = row.Cells["FullName"];
+                        return;
+                    }
+                }
+            }
+        }
+
+        private async Task LoadPlayerTournamentsAsync(Guid playerId, CancellationToken token)
         {
             try
             {
                 if (SupabaseClient.Instance == null) return;
 
-                // 1. Truy vấn bảng tournament_participants để lấy danh sách ID giải đấu của cơ thủ này
                 var partRes = await SupabaseClient.Instance
                     .From<TournamentParticipantModel>()
                     .Where(x => x.PlayerId == playerId)
                     .Get();
 
-                var participantRecords = partRes.Models;
+                if (token.IsCancellationRequested) return;
 
-                // Nếu cơ thủ chưa tham gia giải nào -> Xóa bảng và cập nhật Label
+                var participantRecords = partRes.Models;
                 if (participantRecords == null || participantRecords.Count == 0)
                 {
                     dgvTournaments.DataSource = null;
-                    lblTotalTournaments.Text = "🏆 Tổng số giải đã tham gia: 0";
+                    lblTotalTournaments.Text = "Tổng số giải đã tham gia: 0";
                     return;
                 }
 
-                // Lấy danh sách ID các giải đấu
-                var tournamentIds = participantRecords.Select(x => x.TournamentId).ToList();
+                var tournamentIds = new HashSet<Guid>(participantRecords.Select(x => x.TournamentId));
 
-                // 2. Truy vấn bảng tournaments để lấy chi tiết thông tin các giải đấu
-                var tourRes = await SupabaseClient.Instance
-                    .From<TournamentModel>()
-                    .Get();
-
-                // Lọc theo các ID đã tham gia & Sắp xếp (Giải đang diễn ra/mới lên đầu)
-                var matchingTournaments = tourRes.Models
+                var matchingTournaments = _allTournamentsCache
                     .Where(t => tournamentIds.Contains(t.Id))
                     .OrderByDescending(t => t.Status == "ongoing")
                     .ThenByDescending(t => t.StartDate)
                     .ToList();
 
-                // 3. Tắt AutoSize trước khi gán data để chống đơ UI
-                dgvTournaments.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-
-                // 4. Format dữ liệu hiển thị lên DataGridView
+                dgvTournaments.SuspendLayout();
                 dgvTournaments.DataSource = matchingTournaments.Select(t => new
                 {
-                    Title = t.Title,
+                    t.Title,
                     StartDate = t.StartDate.ToString("dd/MM/yyyy"),
                     EndDate = t.EndDate.ToString("dd/MM/yyyy"),
                     StatusText = GetStatusDisplay(t.Status)
                 }).ToList();
 
-                // 5. Đặt tên cột tiếng Việt
                 if (dgvTournaments.Columns["Title"] != null)
                 {
                     dgvTournaments.Columns["Title"].HeaderText = "Tên giải đấu";
                     dgvTournaments.Columns["Title"].FillWeight = 200;
                 }
-                if (dgvTournaments.Columns["StartDate"] != null)
-                    dgvTournaments.Columns["StartDate"].HeaderText = "Ngày bắt đầu";
-                if (dgvTournaments.Columns["EndDate"] != null)
-                    dgvTournaments.Columns["EndDate"].HeaderText = "Ngày kết thúc";
-                if (dgvTournaments.Columns["StatusText"] != null)
-                    dgvTournaments.Columns["StatusText"].HeaderText = "Trạng thái";
+                if (dgvTournaments.Columns["StartDate"] != null) dgvTournaments.Columns["StartDate"].HeaderText = "Bắt đầu";
+                if (dgvTournaments.Columns["EndDate"] != null) dgvTournaments.Columns["EndDate"].HeaderText = "Kết thúc";
+                if (dgvTournaments.Columns["StatusText"] != null) dgvTournaments.Columns["StatusText"].HeaderText = "Trạng thái";
+                dgvTournaments.ResumeLayout();
 
-                // Bật lại AutoSize
-                dgvTournaments.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-
-                // 6. Cập nhật số lượng giải đấu
                 int ongoingCount = matchingTournaments.Count(t => t.Status == "ongoing");
                 int completedCount = matchingTournaments.Count(t => t.Status == "completed");
-
-                lblTotalTournaments.Text = $"🏆 Tổng số giải: {matchingTournaments.Count} (Đang tham gia: {ongoingCount} | Đã xong: {completedCount})";
+                lblTotalTournaments.Text = $"Tổng số giải: {matchingTournaments.Count} (Đang đá: {ongoingCount} | Đã xong: {completedCount})";
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                MessageBox.Show($"Lỗi tải danh sách giải đấu: {ex.Message}", "Lỗi Supabase", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!token.IsCancellationRequested)
+                    MessageBox.Show($"Lỗi tải danh sách giải đấu: {ex.Message}", "Lỗi Supabase", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        // Hàm hỗ trợ dịch trạng thái từ Database sang Tiếng Việt có Emoji sinh động
-        private string GetStatusDisplay(string status)
+        private string GetStatusDisplay(string status) => status switch
         {
-            return status switch
-            {
-                "ongoing" => "🔴 Đang diễn ra",
-                "completed" => "✅ Đã kết thúc",
-                "draft" => "⏳ Sắp diễn ra",
-                "cancelled" => "❌ Đã hủy",
-                _ => status
-            };
-        }
+            "ongoing" => "Đang diễn ra",
+            "completed" => "Đã kết thúc",
+            "draft" => "Sắp diễn ra",
+            "cancelled" => "Đã hủy",
+            _ => status
+        };
 
         private async void BtnAdd_Click(object sender, EventArgs e)
         {
-            if (!ValidateInputs()) return;
+            if (!ValidateInputs(ignorePlayerId: null)) return;
 
+            SetActionsEnabled(false);
             try
             {
                 string avatarUrl = await UploadAvatarToSupabaseAsync(_selectedLocalImagePath);
-
                 var newPlayer = new PlayerModel
                 {
                     FullName = txtFullName.Text.Trim(),
                     Phone = txtPhone.Text.Trim(),
-                    Email = txtEmail.Text.Trim(),
+                    Email = txtEmail.Text.Trim().ToLowerInvariant(),
                     RankLevel = cbRankLevel.SelectedItem?.ToString(),
                     Status = cbStatus.SelectedItem?.ToString() ?? "active",
                     AvatarUrl = avatarUrl,
                     CreatedAt = DateTime.UtcNow
                 };
 
-                await SupabaseClient.Instance.From<PlayerModel>().Insert(newPlayer);
+                var inserted = await SupabaseClient.Instance.From<PlayerModel>().Insert(newPlayer);
+                Guid? createdId = inserted.Model?.Id;
 
                 MessageBox.Show("Thêm cơ thủ mới thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                await LoadPlayerDataAsync();
-                ClearForm();
+                await LoadPlayerDataAsync(createdId);
+                if (!createdId.HasValue) ClearForm();
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Lỗi khi thêm cơ thủ: {ex.Message}", "Lỗi Supabase", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                SetActionsEnabled(true);
             }
         }
 
@@ -283,111 +387,262 @@ namespace PoolTournament
                 MessageBox.Show("Vui lòng chọn cơ thủ cần cập nhật từ danh sách!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            if (!ValidateInputs(ignorePlayerId: _selectedPlayerId.Value)) return;
 
-            if (!ValidateInputs()) return;
-
+            SetActionsEnabled(false);
             try
             {
+                Guid targetId = _selectedPlayerId.Value;
                 string avatarUrl = await UploadAvatarToSupabaseAsync(_selectedLocalImagePath);
 
                 await SupabaseClient.Instance.From<PlayerModel>()
-                    .Where(x => x.Id == _selectedPlayerId.Value)
+                    .Where(x => x.Id == targetId)
                     .Set(x => x.FullName, txtFullName.Text.Trim())
                     .Set(x => x.Phone, txtPhone.Text.Trim())
-                    .Set(x => x.Email, txtEmail.Text.Trim())
+                    .Set(x => x.Email, txtEmail.Text.Trim().ToLowerInvariant())
                     .Set(x => x.RankLevel, cbRankLevel.SelectedItem?.ToString())
-                    .Set(x => x.Status, cbStatus.SelectedItem?.ToString())
+                    .Set(x => x.Status, cbStatus.SelectedItem?.ToString() ?? "active")
                     .Set(x => x.AvatarUrl, avatarUrl)
                     .Update();
 
                 MessageBox.Show("Cập nhật thông tin cơ thủ thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                await LoadPlayerDataAsync();
+                await LoadPlayerDataAsync(targetId);
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Lỗi khi cập nhật cơ thủ: {ex.Message}", "Lỗi Supabase", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally
+            {
+                SetActionsEnabled(true);
+            }
+        }
+
+        private async void BtnDelete_Click(object sender, EventArgs e)
+        {
+            if (!_selectedPlayerId.HasValue)
+            {
+                MessageBox.Show("Vui lòng chọn cơ thủ cần xóa từ danh sách!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string playerName = txtFullName.Text.Trim();
+            var confirm = MessageBox.Show(
+                $"Bạn có chắc muốn xóa cơ thủ \"{playerName}\" khỏi hệ thống?\nThao tác này không thể hoàn tác.",
+                "Xác nhận xóa",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+
+            if (confirm != DialogResult.Yes) return;
+
+            SetActionsEnabled(false);
+            try
+            {
+                Guid targetId = _selectedPlayerId.Value;
+
+                await SupabaseClient.Instance
+                    .From<PlayerModel>()
+                    .Where(x => x.Id == targetId)
+                    .Delete();
+
+                MessageBox.Show("Đã xóa cơ thủ thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ClearForm();
+                await LoadPlayerDataAsync();
+            }
+            catch (Exception ex)
+            {
+                string msg = ex.Message.Contains("foreign key", StringComparison.OrdinalIgnoreCase) ||
+                             ex.Message.Contains("23503", StringComparison.OrdinalIgnoreCase)
+                    ? "Không thể xóa vì cơ thủ này đang có lịch sử tham gia giải đấu.\nHãy chuyển Trạng thái sang \"inactive\" thay vì xóa."
+                    : $"Lỗi khi xóa cơ thủ: {ex.Message}";
+
+                MessageBox.Show(msg, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                SetActionsEnabled(true);
+            }
         }
 
         #endregion
 
-        #region Sự kiện Click vào Bảng & Đổ Dữ Liệu Lên Form
+        #region Sự kiện chọn dòng (Debounce + Chạy song song)
 
-
-        private void DgvPlayers_SelectionChanged(object sender, EventArgs e)
+        private async void DgvPlayers_SelectionChanged(object sender, EventArgs e)
         {
-            PopulateSelectedRowData();
-        }
+            if (_suppressSelectionChanged) return;
+            if (dgvPlayers.SelectedRows.Count == 0 || dgvPlayers.CurrentRow == null || dgvPlayers.CurrentRow.Cells["Id"].Value == null)
+                return;
 
-        private async void PopulateSelectedRowData()
-        {
-            if (dgvPlayers.CurrentRow == null || dgvPlayers.CurrentRow.Cells["Id"].Value == null) return;
+            _selectionCts?.Cancel();
+            _selectionCts?.Dispose();
+            _selectionCts = new CancellationTokenSource();
+            var token = _selectionCts.Token;
 
             var row = dgvPlayers.CurrentRow;
-
-            if (row.Cells["Id"].Value is Guid playerGuid)
-            {
-                _selectedPlayerId = playerGuid;
-            }
-            else if (Guid.TryParse(row.Cells["Id"].Value?.ToString(), out Guid parsedGuid))
-            {
-                _selectedPlayerId = parsedGuid;
-            }
+            if (row.Cells["Id"].Value is Guid playerGuid) _selectedPlayerId = playerGuid;
+            else if (Guid.TryParse(row.Cells["Id"].Value?.ToString(), out Guid parsedGuid)) _selectedPlayerId = parsedGuid;
 
             _selectedLocalImagePath = null;
-
             txtFullName.Text = row.Cells["FullName"].Value?.ToString() ?? string.Empty;
             txtPhone.Text = row.Cells["Phone"].Value?.ToString() ?? string.Empty;
             txtEmail.Text = row.Cells["Email"].Value?.ToString() ?? string.Empty;
             cbRankLevel.SelectedItem = row.Cells["RankLevel"].Value?.ToString();
-            cbStatus.SelectedItem = row.Cells["Status"].Value?.ToString();
+            cbStatus.SelectedItem = row.Cells["Status"].Value?.ToString() ?? "active";
 
             string avatarUrl = row.Cells["AvatarUrl"].Value?.ToString() ?? string.Empty;
             txtAvatarUrl.Text = avatarUrl;
 
-            // Nạp ảnh bằng HttpClient
-            await LoadImageFromUrlAsync(avatarUrl);
-
-            // Tải lịch sử giải đấu tương ứng
-            if (_selectedPlayerId.HasValue)
+            try
             {
-                await LoadPlayerTournamentsAsync(_selectedPlayerId.Value);
+                await Task.Delay(150, token);
+
+                var imgTask = LoadImageFromUrlAsync(avatarUrl, token);
+                var tourTask = _selectedPlayerId.HasValue
+                    ? LoadPlayerTournamentsAsync(_selectedPlayerId.Value, token)
+                    : Task.CompletedTask;
+
+                await Task.WhenAll(imgTask, tourTask);
             }
+            catch (OperationCanceledException) { }
         }
 
         #endregion
 
-        #region Trợ lý & Kiểm tra Form
+        #region Trợ lý & Kiểm tra dữ liệu (Validation)
 
-        private void BtnClear_Click(object sender, EventArgs e)
+        private void TxtPhone_KeyPress(object sender, KeyPressEventArgs e)
         {
-            ClearForm();
+            if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+            {
+                e.Handled = true;
+            }
         }
+
+        private void SetActionsEnabled(bool enabled)
+        {
+            btnAdd.Enabled = enabled;
+            btnUpdate.Enabled = enabled;
+            btnDelete.Enabled = enabled;
+            btnClear.Enabled = enabled;
+        }
+
+        private void BtnClear_Click(object sender, EventArgs e) => ClearForm();
 
         private void ClearForm()
         {
+            _selectionCts?.Cancel();
             _selectedPlayerId = null;
             _selectedLocalImagePath = null;
+
+            _suppressSelectionChanged = true;
+            dgvPlayers.ClearSelection();
+            _suppressSelectionChanged = false;
+
             txtFullName.Clear();
             txtPhone.Clear();
             txtEmail.Clear();
             txtAvatarUrl.Clear();
             cbRankLevel.SelectedIndex = -1;
             cbStatus.SelectedIndex = 0;
-            if (picAvatar.Image != null) picAvatar.Image.Dispose();
-            picAvatar.Image = null;
+            SetAvatarImage(null);
             dgvTournaments.DataSource = null;
             lblTotalTournaments.Text = "Tổng số giải đã tham gia: 0";
+            txtFullName.Focus();
         }
 
-        private bool ValidateInputs()
+        private bool ValidateInputs(Guid? ignorePlayerId)
         {
-            if (string.IsNullOrWhiteSpace(txtFullName.Text))
+            // 1. Họ và tên
+            string fullName = txtFullName.Text.Trim();
+            if (string.IsNullOrWhiteSpace(fullName) || fullName.Length < 2 || fullName.Length > 100)
             {
-                MessageBox.Show("Vui lòng nhập Họ và tên cơ thủ!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Họ và tên cơ thủ phải từ 2 đến 100 ký tự!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtFullName.Focus();
                 return false;
             }
+            if (fullName.Any(char.IsDigit))
+            {
+                MessageBox.Show("Họ và tên không được chứa chữ số!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtFullName.Focus();
+                return false;
+            }
+
+            // 2. Số điện thoại: bắt đầu bằng 0 và đúng 10 chữ số
+            string phone = txtPhone.Text.Trim();
+            if (string.IsNullOrWhiteSpace(phone))
+            {
+                MessageBox.Show("Vui lòng nhập Số điện thoại!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtPhone.Focus();
+                return false;
+            }
+            if (!phone.StartsWith("0") || phone.Length != 10 || !PhoneRegex.IsMatch(phone))
+            {
+                MessageBox.Show("Số điện thoại phải bắt đầu bằng số 0 và gồm đúng 10 chữ số (ví dụ: 0912345678)!", "Sai định dạng SĐT", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtPhone.Focus();
+                txtPhone.SelectAll();
+                return false;
+            }
+            if (_allPlayersCache.Any(p => p.Id != ignorePlayerId && string.Equals(p.Phone?.Trim(), phone, StringComparison.Ordinal)))
+            {
+                MessageBox.Show("Số điện thoại này đã được đăng ký cho cơ thủ khác!", "Trùng dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtPhone.Focus();
+                txtPhone.SelectAll();
+                return false;
+            }
+
+            // 3. Email: bắt buộc @gmail.com, chặn ".." và mọi đuôi .vn, .com.com...
+            string email = txtEmail.Text.Trim();
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                MessageBox.Show("Vui lòng nhập Email (@gmail.com)!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                return false;
+            }
+            if (email.Any(char.IsWhiteSpace))
+            {
+                MessageBox.Show("Email không được chứa khoảng trắng!", "Sai định dạng Email", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                txtEmail.SelectAll();
+                return false;
+            }
+            if (email.Contains(".."))
+            {
+                MessageBox.Show("Email không được chứa 2 dấu chấm liên tiếp (..)!", "Sai định dạng Email", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                txtEmail.SelectAll();
+                return false;
+            }
+            if (!email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase) || email.Count(c => c == '@') != 1)
+            {
+                MessageBox.Show("Email bắt buộc phải có đuôi chính xác là @gmail.com (không chấp nhận .vn, .com.com hoặc tên miền khác)!", "Sai định dạng Email", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                txtEmail.SelectAll();
+                return false;
+            }
+            if (!GmailRegex.IsMatch(email))
+            {
+                MessageBox.Show("Tên Email trước @gmail.com chỉ gồm chữ cái không dấu, số và dấu chấm đơn (không bắt đầu hoặc kết thúc bằng dấu chấm)!", "Sai định dạng Email", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                txtEmail.SelectAll();
+                return false;
+            }
+            if (_allPlayersCache.Any(p => p.Id != ignorePlayerId && string.Equals(p.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show("Email này đã được sử dụng bởi cơ thủ khác!", "Trùng dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                txtEmail.SelectAll();
+                return false;
+            }
+
+            // 4. Hạng cơ thủ
+            if (cbRankLevel.SelectedIndex < 0)
+            {
+                MessageBox.Show("Vui lòng chọn Hạng (Rank) cho cơ thủ!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                cbRankLevel.Focus();
+                return false;
+            }
+
             return true;
         }
 

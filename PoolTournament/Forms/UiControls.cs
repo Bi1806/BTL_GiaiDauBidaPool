@@ -91,7 +91,6 @@ namespace PoolTournament
         public static void FillCard(Graphics g, GraphicsPath path, RectangleF rect, bool hover)
             => FillCard(g, path, rect, hover ? 1f : 0f);
 
-        // t = 0 (bình thường) .. 1 (hover). Có vệt sáng mảnh ở mép trên cho cảm giác kính.
         public static void FillCard(Graphics g, GraphicsPath path, RectangleF rect, float t)
         {
             using (var br = new LinearGradientBrush(rect,
@@ -493,36 +492,62 @@ namespace PoolTournament
 
             float textWidth = showTable ? tableX - textX - 24 : Width - textX - 30;
             if (textWidth < 120) textWidth = 120;
-            using var noWrap = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
 
+            using var noWrap = new StringFormat(StringFormat.GenericTypographic)
+            {
+                FormatFlags = StringFormatFlags.NoWrap,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+            using var wrap = new StringFormat(StringFormat.GenericTypographic);
+
+            float y = 24f;
+            const string eyebrow = "POOL TOURNAMENT  /  TRUNG TÂM ĐIỀU HÀNH";
             using (var f = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold, GraphicsUnit.Point))
             using (var b = new SolidBrush(Color.FromArgb(140, 185, 255)))
-                g.DrawString("POOL TOURNAMENT  /  TRUNG TÂM ĐIỀU HÀNH", f, b, new RectangleF(textX, 26, textWidth, 22), noWrap);
+            {
+                float h = g.MeasureString(eyebrow, f, (int)textWidth, noWrap).Height;
+                g.DrawString(eyebrow, f, b, new RectangleF(textX, y, textWidth, h + 4), noWrap);
+                y += h + 8f;
+            }
 
             string title = string.IsNullOrWhiteSpace(_displayName)
                 ? "Chào mừng đến với Pool Tournament"
                 : $"Chào mừng, {_displayName}";
-            using (var f = new Font("Segoe UI", 24F, FontStyle.Bold, GraphicsUnit.Point))
+            using (var f = new Font("Segoe UI", 22F, FontStyle.Bold, GraphicsUnit.Point))
             using (var b = new SolidBrush(Color.White))
-                g.DrawString(title, f, b, new RectangleF(textX - 2, 48, textWidth, 56), noWrap);
+            {
+                float h = g.MeasureString(title, f, (int)textWidth, noWrap).Height;
+                g.DrawString(title, f, b, new RectangleF(textX - 1, y, textWidth, h + 6), noWrap);
+                y += h + 10f;
+            }
 
-            using (var f = new Font("Segoe UI", 10.5F, FontStyle.Regular, GraphicsUnit.Point))
+            const string desc = "Quản lý giải đấu, cơ thủ, bốc thăm, lịch thi đấu và bàn bida trong một không gian làm việc duy nhất.";
+            using (var f = new Font("Segoe UI", 10F, FontStyle.Regular, GraphicsUnit.Point))
             using (var b = new SolidBrush(Color.FromArgb(176, 196, 232)))
-                g.DrawString("Quản lý giải đấu, cơ thủ, bốc thăm, lịch thi đấu và bàn bida trong một không gian làm việc duy nhất.",
-                    f, b, new RectangleF(textX, 108, textWidth, 44));
+            {
+                float availH = Math.Max(20f, Height - y - 54f);
+                g.DrawString(desc, f, b, new RectangleF(textX, y, textWidth, availH), wrap);
+            }
 
             using var pillFont = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold, GraphicsUnit.Point);
             using var pillBrush = new SolidBrush(Color.FromArgb(200, 222, 255));
-            float px = textX, py = Height - 58;
+            using var pillCenter = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center
+            };
+
+            float pillH = Math.Max(28f, g.MeasureString("8-BALL", pillFont, PointF.Empty, pillCenter).Height + 12f);
+            float px = textX, py = Height - pillH - 22f;
             foreach (var label in new[] { "8-BALL", "9-BALL", "10-BALL" })
             {
-                var size = g.MeasureString(label, pillFont);
-                var pill = new RectangleF(px, py, size.Width + 24, 28);
-                using var pp = UiPaint.Round(pill, 14);
+                var size = g.MeasureString(label, pillFont, PointF.Empty, pillCenter);
+                var pill = new RectangleF(px, py, size.Width + 26f, pillH);
+                using var pp = UiPaint.Round(pill, pillH / 2f);
                 using (var fill = new SolidBrush(Color.FromArgb(150, 10, 26, 70))) g.FillPath(fill, pp);
                 using (var pen = new Pen(Color.FromArgb(160, 64, 140, 255))) g.DrawPath(pen, pp);
-                g.DrawString(label, pillFont, pillBrush, pill.X + 12, pill.Y + (28 - size.Height) / 2);
-                px += pill.Width + 10;
+                g.DrawString(label, pillFont, pillBrush, pill, pillCenter);
+                px += pill.Width + 10f;
             }
         }
     }
@@ -561,7 +586,6 @@ namespace PoolTournament
             set { _value = value; Invalidate(); }
         }
 
-        // Chạy số từ giá trị đang hiển thị tới target
         public void AnimateTo(int target)
         {
             _from = int.TryParse(_value.Replace(".", "").Replace(",", ""), out var cur) ? cur : 0;
@@ -604,15 +628,34 @@ namespace PoolTournament
             using (var ib = new SolidBrush(Color.FromArgb(40, _accent))) g.FillEllipse(ib, iconBox);
             UiPaint.DrawIcon(g, _icon, RectangleF.Inflate(iconBox, -14, -14), _accent);
 
-            using (var f = new Font("Segoe UI", 22F, FontStyle.Bold, GraphicsUnit.Point))
-            using (var b = new SolidBrush(Color.White))
-                g.DrawString(_value, f, b, 90, 6);
-            using (var f = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold, GraphicsUnit.Point))
-            using (var b = new SolidBrush(_accent))
-                g.DrawString(_caption, f, b, 92, 48);
-            using (var f = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point))
-            using (var b = new SolidBrush(UiPaint.TextMuted))
-                g.DrawString(_hint, f, b, new RectangleF(92, 66, Width - 100, 20));
+            float textX = 92f;
+            float textW = Math.Max(40f, Width - textX - 14f);
+
+            using var sf = new StringFormat(StringFormat.GenericTypographic)
+            {
+                FormatFlags = StringFormatFlags.NoWrap,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+            using var fVal = new Font("Segoe UI", 20F, FontStyle.Bold, GraphicsUnit.Point);
+            using var fCap = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold, GraphicsUnit.Point);
+            using var fHint = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point);
+            using var bVal = new SolidBrush(Color.White);
+            using var bCap = new SolidBrush(_accent);
+            using var bHint = new SolidBrush(UiPaint.TextMuted);
+
+            float hVal = g.MeasureString(_value, fVal, (int)textW, sf).Height;
+            float hCap = g.MeasureString(_caption, fCap, (int)textW, sf).Height;
+            float hHint = g.MeasureString(_hint, fHint, (int)textW, sf).Height;
+
+            const float gap1 = 3f, gap2 = 2f;
+            float totalH = hVal + gap1 + hCap + gap2 + hHint;
+            float y = Math.Max(8f, (Height - totalH) / 2f);
+
+            g.DrawString(_value, fVal, bVal, new RectangleF(textX, y, textW, hVal + 2f), sf);
+            y += hVal + gap1;
+            g.DrawString(_caption, fCap, bCap, new RectangleF(textX, y, textW, hCap + 2f), sf);
+            y += hCap + gap2;
+            g.DrawString(_hint, fHint, bHint, new RectangleF(textX, y, textW, hHint + 2f), sf);
         }
     }
 
@@ -701,20 +744,48 @@ namespace PoolTournament
                 g.FillPath(ib, ip);
             UiPaint.DrawIcon(g, _icon, RectangleF.Inflate(iconBox, -13, -13), _accent);
 
-            using (var f = new Font("Segoe UI Semibold", 8F, FontStyle.Bold, GraphicsUnit.Point))
-            using (var b = new SolidBrush(_accent))
-                g.DrawString(_category, f, b, 84, 24 - lift);
-            using (var f = new Font("Segoe UI Semibold", 13F, FontStyle.Bold, GraphicsUnit.Point))
-            using (var b = new SolidBrush(UiPaint.TextMain))
-                g.DrawString(_title, f, b, 82, 40 - lift);
+            using var noWrap = new StringFormat(StringFormat.GenericTypographic)
+            {
+                FormatFlags = StringFormatFlags.NoWrap,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+            using var wrap = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Trimming = StringTrimming.EllipsisWord
+            };
 
-            using (var f = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point))
-            using (var b = new SolidBrush(Color.FromArgb(160, 182, 218)))
-                g.DrawString(_description, f, b, new RectangleF(20, 88, Width - 40, 44));
+            float titleX = 84f;
+            float titleW = Math.Max(40f, Width - titleX - 18f);
+            float headerBottom;
 
-            using (var f = new Font("Segoe UI Semibold", 8F, FontStyle.Bold, GraphicsUnit.Point))
-            using (var b = new SolidBrush(_accent))
-                g.DrawString(_actionText, f, b, 20 + 5f * t, Height - 30);
+            using (var fCat = new Font("Segoe UI Semibold", 8F, FontStyle.Bold, GraphicsUnit.Point))
+            using (var fTitle = new Font("Segoe UI Semibold", 13F, FontStyle.Bold, GraphicsUnit.Point))
+            using (var bCat = new SolidBrush(_accent))
+            using (var bTitle = new SolidBrush(UiPaint.TextMain))
+            {
+                float hCat = g.MeasureString(_category, fCat, (int)titleW, noWrap).Height;
+                float hTitle = g.MeasureString(_title, fTitle, (int)titleW, noWrap).Height;
+                float headY = iconBox.Top + Math.Max(0f, (iconBox.Height - (hCat + 3f + hTitle)) / 2f);
+
+                g.DrawString(_category, fCat, bCat, new RectangleF(titleX, headY, titleW, hCat + 2f), noWrap);
+                g.DrawString(_title, fTitle, bTitle, new RectangleF(titleX, headY + hCat + 3f, titleW, hTitle + 2f), noWrap);
+                headerBottom = Math.Max(iconBox.Bottom, headY + hCat + 3f + hTitle);
+            }
+
+            float actionY;
+            using (var fAct = new Font("Segoe UI Semibold", 8F, FontStyle.Bold, GraphicsUnit.Point))
+            using (var bAct = new SolidBrush(_accent))
+            {
+                float hAct = g.MeasureString(_actionText, fAct, Width - 40, noWrap).Height;
+                actionY = Height - hAct - 14f;
+                g.DrawString(_actionText, fAct, bAct, new RectangleF(20 + 5f * t, actionY, Width - 40, hAct + 2f), noWrap);
+            }
+
+            float descY = headerBottom + 12f;
+            float descH = Math.Max(18f, actionY - descY - 8f);
+            using (var fDesc = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point))
+            using (var bDesc = new SolidBrush(Color.FromArgb(160, 182, 218)))
+                g.DrawString(_description, fDesc, bDesc, new RectangleF(20, descY, Width - 40, descH), wrap);
         }
     }
 
@@ -746,37 +817,56 @@ namespace PoolTournament
             UiPaint.FillCard(g, path, rect, false);
             using (var border = new Pen(UiPaint.CardBorder)) g.DrawPath(border, path);
 
+            using var typo = new StringFormat(StringFormat.GenericTypographic);
             using (var f = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold, GraphicsUnit.Point))
             using (var b = new SolidBrush(UiPaint.TextMain))
-                g.DrawString("QUY TRÌNH TỔ CHỨC GIẢI ĐẤU", f, b, 24, 16);
+                g.DrawString("QUY TRÌNH TỔ CHỨC GIẢI ĐẤU", f, b, 24, 16, typo);
 
-            float left = 24, stepW = (Width - 48) / (float)Steps.Length, cy = 74;
-            float firstX = left + stepW / 2, lastX = left + stepW * (Steps.Length - 0.5f);
+            float left = 24f;
+            float stepW = (Width - 48f) / Steps.Length;
+            float cy = 66f;
+            float firstX = left + stepW / 2f;
+            float lastX = left + stepW * (Steps.Length - 0.5f);
 
             using (var linePen = new Pen(Color.FromArgb(40, 80, 160), 2f))
                 g.DrawLine(linePen, firstX, cy, lastX, cy);
 
             using var numFont = new Font("Segoe UI", 11F, FontStyle.Bold, GraphicsUnit.Point);
-            using var titleFont = new Font("Segoe UI Semibold", 10F, FontStyle.Bold, GraphicsUnit.Point);
+            using var titleFont = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold, GraphicsUnit.Point);
             using var descFont = new Font("Segoe UI", 8.5F, FontStyle.Regular, GraphicsUnit.Point);
-            using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            using var centerTop = new StringFormat { Alignment = StringAlignment.Center };
+            using var center = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center
+            };
+            using var centerTop = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Alignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisWord
+            };
             using var whiteBrush = new SolidBrush(UiPaint.TextMain);
             using var mutedBrush = new SolidBrush(UiPaint.TextMuted);
 
             for (int i = 0; i < Steps.Length; i++)
             {
                 float cx = left + stepW * (i + 0.5f);
-                var circle = new RectangleF(cx - 18, cy - 18, 36, 36);
+                var circle = new RectangleF(cx - 18f, cy - 18f, 36f, 36f);
                 using (var halo = new SolidBrush(Color.FromArgb(45, UiPaint.Accent)))
-                    g.FillEllipse(halo, RectangleF.Inflate(circle, 6, 6));
+                    g.FillEllipse(halo, RectangleF.Inflate(circle, 6f, 6f));
                 using (var fill = new LinearGradientBrush(circle, Color.FromArgb(110, 180, 255), Color.FromArgb(40, 110, 230), 90f))
                     g.FillEllipse(fill, circle);
                 g.DrawString((i + 1).ToString(), numFont, Brushes.White, circle, center);
 
-                var col = new RectangleF(left + stepW * i + 6, cy + 30, stepW - 12, 20);
-                g.DrawString(Steps[i].Title, titleFont, whiteBrush, col, centerTop);
-                g.DrawString(Steps[i].Desc, descFont, mutedBrush, new RectangleF(col.X, cy + 52, col.Width, 36), centerTop);
+                float colX = left + stepW * i + 8f;
+                float colW = Math.Max(40f, stepW - 16f);
+                float titleY = cy + 28f;
+                float titleH = g.MeasureString(Steps[i].Title, titleFont, (int)colW, centerTop).Height;
+
+                g.DrawString(Steps[i].Title, titleFont, whiteBrush, new RectangleF(colX, titleY, colW, titleH + 2f), centerTop);
+
+                float descY = titleY + titleH + 5f;
+                float descH = Math.Max(22f, Height - descY - 10f);
+                g.DrawString(Steps[i].Desc, descFont, mutedBrush, new RectangleF(colX, descY, colW, descH), centerTop);
             }
         }
     }
@@ -893,16 +983,26 @@ namespace PoolTournament
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(initial, f, Brushes.White, avatar, sf);
 
-            float textX = avatar.Right + 10;
-            float textW = Width - textX - 34;
-            using var trim = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
-            using (var f = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold, GraphicsUnit.Point))
-                g.DrawString(string.IsNullOrWhiteSpace(_displayName) ? "Khách" : _displayName, f, Brushes.White,
-                    new RectangleF(textX, 7, textW, 20), trim);
-            using (var f = new Font("Segoe UI", 8F, FontStyle.Regular, GraphicsUnit.Point))
-            using (var b = new SolidBrush(UiPaint.TextMuted))
-                g.DrawString(string.IsNullOrWhiteSpace(_role) ? "Người dùng" : _role, f, b,
-                    new RectangleF(textX, 26, textW, 16), trim);
+            float textX = avatar.Right + 10f;
+            float textW = Math.Max(40f, Width - textX - 34f);
+            string displayName = string.IsNullOrWhiteSpace(_displayName) ? "Khách" : _displayName;
+            string displayRole = string.IsNullOrWhiteSpace(_role) ? "Người dùng" : _role;
+
+            using var trim = new StringFormat(StringFormat.GenericTypographic)
+            {
+                FormatFlags = StringFormatFlags.NoWrap,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+            using var fName = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold, GraphicsUnit.Point);
+            using var fRole = new Font("Segoe UI", 8F, FontStyle.Regular, GraphicsUnit.Point);
+            using var bRole = new SolidBrush(UiPaint.TextMuted);
+
+            float hName = g.MeasureString(displayName, fName, (int)textW, trim).Height;
+            float hRole = g.MeasureString(displayRole, fRole, (int)textW, trim).Height;
+            float y = Math.Max(4f, (Height - (hName + 2f + hRole)) / 2f);
+
+            g.DrawString(displayName, fName, Brushes.White, new RectangleF(textX, y, textW, hName + 2f), trim);
+            g.DrawString(displayRole, fRole, bRole, new RectangleF(textX, y + hName + 2f, textW, hRole + 2f), trim);
 
             // mũi tên xổ xuống
             using var cp = new Pen(Color.FromArgb(200, 215, 240), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
