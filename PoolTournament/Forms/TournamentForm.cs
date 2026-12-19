@@ -6,13 +6,13 @@ namespace PoolTournament
     public partial class TournamentForm : Form
     {
         // ==========================================
-        // MÀU SẮC (đồng bộ với LoginForm / RegisterForm)
+        // MÀU SẮC ĐỒNG BỘ VỚI TRANG CHỦ
         // ==========================================
-        private static readonly Color Gold = Color.FromArgb(255, 193, 7);
-        private static readonly Color DarkBg = Color.FromArgb(10, 10, 10);
-        private static readonly Color PanelBg = Color.FromArgb(20, 20, 20);
-        private static readonly Color InputBg = Color.FromArgb(30, 30, 30);
-        private static readonly Color Muted = Color.FromArgb(180, 180, 180);
+        private static readonly Color Gold = UiPaint.Gold;
+        private static readonly Color DarkBg = UiPaint.Bg;
+        private static readonly Color PanelBg = UiPaint.Card;
+        private static readonly Color InputBg = Color.FromArgb(15, 31, 70);
+        private static readonly Color Muted = UiPaint.TextMuted;
 
         // Trạng thái giải đấu: giá trị lưu DB <-> chữ hiển thị
         private sealed class StatusItem
@@ -74,6 +74,11 @@ namespace PoolTournament
         private Button btnDelete = null!;
         private Button btnClear = null!;
 
+        private Label lblTotalVal = null!;
+        private Label lblOngoingVal = null!;
+        private Label lblDraftVal = null!;
+        private Label lblCompletedVal = null!;
+
         private Panel pnlPlayers = null!;
         private Label lblPlayers = null!;
         private ListBox lstParticipants = null!;
@@ -99,54 +104,195 @@ namespace PoolTournament
         // ==========================================
         private void BuildUi()
         {
-            this.Text = "QUẢN LÝ GIẢI ĐẤU";
-            this.BackColor = DarkBg;
-            this.ForeColor = Color.White;
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.ClientSize = new Size(1200, 720);
+            Text = "QUẢN LÝ GIẢI ĐẤU";
+            BackColor = DarkBg;
+            ForeColor = UiPaint.TextMain;
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(1200, 720);
+            MinimumSize = new Size(1020, 650);
+            DoubleBuffered = true;
 
-            var lblHeader = new Label
+            var root = new TableLayoutPanel
             {
-                Text = "🏆 QUẢN LÝ GIẢI ĐẤU",
-                ForeColor = Gold,
-                Font = new Font("Segoe UI", 18, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(20, 12)
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                BackColor = DarkBg,
+                Padding = new Padding(24, 18, 24, 18),
+                Margin = new Padding(0)
             };
-            this.Controls.Add(lblHeader);
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Controls.Add(root);
 
-            // ---------- Thanh tìm kiếm / lọc ----------
-            txtSearch = AddTextBox(this, 20, 65, 300);
+            root.Controls.Add(BuildHeader(), 0, 0);
+            root.Controls.Add(BuildSummaryRow(), 0, 1);
+            root.Controls.Add(BuildContent(), 0, 2);
+
+            dgvTournaments.SelectionChanged += Dgv_SelectionChanged;
+            dgvTournaments.CellDoubleClick += (s, e) =>
+            {
+                if (e.RowIndex >= 0) BtnOpen_Click(s, EventArgs.Empty);
+            };
+        }
+
+        private Panel BuildHeader()
+        {
+            var panel = new Panel { Dock = DockStyle.Fill, BackColor = DarkBg };
+
+            var title = new Label
+            {
+                Text = "GIẢI ĐẤU",
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 16f, FontStyle.Bold, GraphicsUnit.Point),
+                AutoSize = true,
+                Location = new Point(2, 4)
+            };
+            var subtitle = new Label
+            {
+                Text = "Tạo, cập nhật và theo dõi các giải đấu bida",
+                ForeColor = Muted,
+                Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point),
+                AutoSize = true,
+                Location = new Point(3, 34)
+            };
+            panel.Controls.Add(title);
+            panel.Controls.Add(subtitle);
+
+            btnOpen = MakeButton(panel, "▶  VÀO GIẢI", 0, 0, 120, 38, Gold, Color.Black);
+            btnOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnOpen.Top = 10;
+            btnOpen.Left = panel.Width - 120;
+            btnOpen.Click += BtnOpen_Click;
+
+            btnRefresh = MakeButton(panel, "⟳  TẢI LẠI", 0, 0, 110, 38, UiPaint.CardBorder, UiPaint.TextMain);
+            btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnRefresh.Top = 10;
+            btnRefresh.Left = panel.Width - 242;
+            btnRefresh.Click += async (s, e) => await RunAsync(LoadDataAsync);
+
+            panel.Resize += (s, e) =>
+            {
+                btnOpen.Left = panel.Width - btnOpen.Width;
+                btnRefresh.Left = panel.Width - btnOpen.Width - 10 - btnRefresh.Width;
+            };
+            return panel;
+        }
+
+        private Panel BuildSummaryRow()
+        {
+            var panel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 4,
+                RowCount = 1,
+                BackColor = DarkBg,
+                Padding = new Padding(0, 8, 0, 12),
+                Margin = new Padding(0)
+            };
+            for (int i = 0; i < 4; i++) panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+
+            panel.Controls.Add(CreateSummaryCard("TỔNG GIẢI ĐẤU", Gold, out lblTotalVal), 0, 0);
+            panel.Controls.Add(CreateSummaryCard("ĐANG DIỄN RA", Color.FromArgb(88, 160, 255), out lblOngoingVal), 1, 0);
+            panel.Controls.Add(CreateSummaryCard("SẮP DIỄN RA", Color.FromArgb(70, 205, 150), out lblDraftVal), 2, 0);
+            panel.Controls.Add(CreateSummaryCard("ĐÃ KẾT THÚC", Color.FromArgb(170, 132, 255), out lblCompletedVal), 3, 0);
+            return panel;
+        }
+
+        private Panel CreateSummaryCard(string title, Color accent, out Label valueLabel)
+        {
+            var card = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = PanelBg,
+                Margin = new Padding(0, 0, 12, 0),
+                Padding = new Padding(16, 10, 16, 8)
+            };
+            card.Paint += (s, e) =>
+            {
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var border = new Pen(UiPaint.CardBorder);
+                e.Graphics.DrawRectangle(border, 0, 0, card.Width - 1, card.Height - 1);
+                using var accentBrush = new SolidBrush(accent);
+                e.Graphics.FillRectangle(accentBrush, 0, 0, 4, card.Height);
+            };
+
+            valueLabel = new Label
+            {
+                Text = "0",
+                ForeColor = accent,
+                Font = new Font("Segoe UI", 20f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Top,
+                Height = 42,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            var titleLabel = new Label
+            {
+                Text = title,
+                ForeColor = Muted,
+                Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Bottom,
+                Height = 24,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            card.Controls.Add(titleLabel);
+            card.Controls.Add(valueLabel);
+            return card;
+        }
+
+        private Panel BuildContent()
+        {
+            var content = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = DarkBg,
+                Margin = new Padding(0)
+            };
+            content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+            content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+
+            var left = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = PanelBg,
+                Margin = new Padding(0, 0, 10, 0),
+                Padding = new Padding(12)
+            };
+
+            txtSearch = AddTextBox(left, 12, 12, 260);
             txtSearch.PlaceholderText = "Tìm theo tên giải...";
+            txtSearch.Dock = DockStyle.None;
+            txtSearch.Location = new Point(12, 12);
+            txtSearch.Width = 260;
+            txtSearch.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             txtSearch.TextChanged += async (s, e) => await RebindGridAsync(false);
 
             cboFilter = new ComboBox
             {
-                Location = new Point(330, 65),
-                Width = 180,
+                Location = new Point(282, 12),
+                Width = 175,
+                Height = 32,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = InputBg,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10.5f)
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 9.5f)
             };
             cboFilter.Items.Add(new StatusItem("", "Tất cả trạng thái"));
             cboFilter.Items.AddRange(Statuses.Cast<object>().ToArray());
             cboFilter.SelectedIndex = 0;
             cboFilter.SelectedIndexChanged += async (s, e) => await RebindGridAsync(false);
-            this.Controls.Add(cboFilter);
+            left.Controls.Add(cboFilter);
 
-            btnRefresh = MakeButton(this, "⟳ Tải lại", 520, 63, 100, 32, InputBg, Gold);
-            btnRefresh.Click += async (s, e) => await RunAsync(LoadDataAsync);
-
-            btnOpen = MakeButton(this, "▶ Vào giải", 630, 63, 110, 32, Gold, Color.Black);
-            btnOpen.Click += BtnOpen_Click;
-
-            // ---------- Bảng danh sách giải ----------
             dgvTournaments = new DataGridView
             {
-                Location = new Point(20, 105),
-                Size = new Size(720, 595),
+                Location = new Point(12, 58),
+                Size = new Size(600, 400),
+                Dock = DockStyle.None,
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 ReadOnly = true,
                 AllowUserToAddRows = false,
@@ -157,105 +303,156 @@ namespace PoolTournament
                 RowHeadersVisible = false,
                 BackgroundColor = PanelBg,
                 BorderStyle = BorderStyle.None,
-                GridColor = Color.FromArgb(50, 50, 50),
+                GridColor = UiPaint.CardBorder,
                 EnableHeadersVisualStyles = false,
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
-                ColumnHeadersHeight = 36,
-                RowTemplate = { Height = 32 }
+                ColumnHeadersHeight = 38,
+                RowTemplate = { Height = 38 }
             };
-            dgvTournaments.ColumnHeadersDefaultCellStyle.BackColor = Gold;
-            dgvTournaments.ColumnHeadersDefaultCellStyle.ForeColor = Color.Black;
-            dgvTournaments.ColumnHeadersDefaultCellStyle.SelectionBackColor = Gold;
-            dgvTournaments.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.Black;
-            dgvTournaments.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 10, FontStyle.Bold);
+            dgvTournaments.ColumnHeadersDefaultCellStyle.BackColor = UiPaint.CardBorder;
+            dgvTournaments.ColumnHeadersDefaultCellStyle.ForeColor = UiPaint.TextMain;
+            dgvTournaments.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
             dgvTournaments.DefaultCellStyle.BackColor = PanelBg;
-            dgvTournaments.DefaultCellStyle.ForeColor = Color.White;
-            dgvTournaments.DefaultCellStyle.SelectionBackColor = Color.FromArgb(70, 55, 0);
-            dgvTournaments.DefaultCellStyle.SelectionForeColor = Gold;
-            dgvTournaments.DefaultCellStyle.Font = new Font("Segoe UI", 10);
-            dgvTournaments.SelectionChanged += Dgv_SelectionChanged;
-            dgvTournaments.CellDoubleClick += (s, e) =>
+            dgvTournaments.DefaultCellStyle.ForeColor = UiPaint.TextMain;
+            dgvTournaments.DefaultCellStyle.SelectionBackColor = Color.FromArgb(35, 74, 138);
+            dgvTournaments.DefaultCellStyle.SelectionForeColor = Color.White;
+            dgvTournaments.DefaultCellStyle.Font = new Font("Segoe UI", 9.5f);
+            dgvTournaments.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(13, 30, 69);
+            left.Controls.Add(dgvTournaments);
+
+            left.Resize += (s, e) =>
             {
-                if (e.RowIndex >= 0) BtnOpen_Click(s, EventArgs.Empty);
+                dgvTournaments.SetBounds(12, 58, Math.Max(100, left.Width - 24), Math.Max(100, left.Height - 70));
             };
-            this.Controls.Add(dgvTournaments);
+
+            var right = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = DarkBg,
+                Margin = new Padding(0)
+            };
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
 
             BuildDetailPanel();
             BuildPlayersPanel();
+            right.Controls.Add(pnlDetail, 0, 0);
+            right.Controls.Add(pnlPlayers, 0, 1);
+
+            content.Controls.Add(left, 0, 0);
+            content.Controls.Add(right, 1, 0);
+            return content;
         }
 
         private void BuildDetailPanel()
         {
             pnlDetail = new Panel
             {
-                Location = new Point(760, 65),
-                Size = new Size(420, 340),
+                Dock = DockStyle.Fill,
                 BackColor = PanelBg,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Margin = new Padding(0, 0, 0, 8),
+                Padding = new Padding(14, 12, 14, 10)
             };
-            this.Controls.Add(pnlDetail);
 
-            AddLabel(pnlDetail, "Tên giải *", 15, 10);
-            txtTitle = AddTextBox(pnlDetail, 15, 32, 390);
+            var title = new Label
+            {
+                Text = "THÔNG TIN GIẢI ĐẤU",
+                ForeColor = Gold,
+                Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Top,
+                Height = 28
+            };
+            pnlDetail.Controls.Add(title);
+
+            AddLabel(pnlDetail, "Tên giải *", 0, 34);
+            txtTitle = AddTextBox(pnlDetail, 0, 56, 390);
             txtTitle.MaxLength = 150;
+            txtTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            AddLabel(pnlDetail, "Mô tả", 15, 70);
-            txtDescription = AddTextBox(pnlDetail, 15, 92, 390);
+            AddLabel(pnlDetail, "Mô tả", 0, 88);
+            txtDescription = AddTextBox(pnlDetail, 0, 110, 390);
             txtDescription.Multiline = true;
-            txtDescription.Height = 60;
+            txtDescription.Height = 48;
             txtDescription.ScrollBars = ScrollBars.Vertical;
+            txtDescription.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-            AddLabel(pnlDetail, "Ngày bắt đầu", 15, 160);
+            AddLabel(pnlDetail, "Ngày bắt đầu", 0, 164);
             dtpStart = new DateTimePicker
             {
-                Location = new Point(15, 182),
-                Width = 185,
-                Format = DateTimePickerFormat.Short
+                Location = new Point(0, 186),
+                Width = 175,
+                Format = DateTimePickerFormat.Short,
+                CalendarMonthBackground = InputBg,
+                Font = new Font("Segoe UI", 9.5f)
             };
             pnlDetail.Controls.Add(dtpStart);
 
-            AddLabel(pnlDetail, "Ngày kết thúc", 215, 160);
+            AddLabel(pnlDetail, "Ngày kết thúc", 190, 164);
             dtpEnd = new DateTimePicker
             {
-                Location = new Point(215, 182),
-                Width = 190,
-                Format = DateTimePickerFormat.Short
+                Location = new Point(190, 186),
+                Width = 175,
+                Format = DateTimePickerFormat.Short,
+                CalendarMonthBackground = InputBg,
+                Font = new Font("Segoe UI", 9.5f)
             };
+            dtpEnd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             pnlDetail.Controls.Add(dtpEnd);
 
-            AddLabel(pnlDetail, "Số cơ thủ tối đa", 15, 225);
+            AddLabel(pnlDetail, "Số cơ thủ tối đa", 0, 220);
             nudMax = new NumericUpDown
             {
-                Location = new Point(15, 247),
-                Width = 185,
+                Location = new Point(0, 242),
+                Width = 175,
                 Minimum = 2,
                 Maximum = 128,
                 Value = 16,
                 BackColor = InputBg,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10.5f)
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 9.5f)
             };
             pnlDetail.Controls.Add(nudMax);
 
-            AddLabel(pnlDetail, "Trạng thái", 215, 225);
+            AddLabel(pnlDetail, "Trạng thái", 190, 220);
             cboStatus = new ComboBox
             {
-                Location = new Point(215, 247),
-                Width = 190,
+                Location = new Point(190, 242),
+                Width = 175,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = InputBg,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10.5f)
+                Font = new Font("Segoe UI", 9.5f)
             };
+            cboStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             cboStatus.Items.AddRange(Statuses.Cast<object>().ToArray());
             cboStatus.SelectedIndex = 0;
             pnlDetail.Controls.Add(cboStatus);
 
-            btnAdd = MakeButton(pnlDetail, "THÊM", 15, 292, 90, 36, Gold, Color.Black);
-            btnUpdate = MakeButton(pnlDetail, "SỬA", 115, 292, 90, 36, Gold, Color.Black);
-            btnDelete = MakeButton(pnlDetail, "XÓA", 215, 292, 90, 36, Color.FromArgb(160, 40, 40), Color.White);
-            btnClear = MakeButton(pnlDetail, "LÀM MỚI", 315, 292, 90, 36, InputBg, Gold);
+            pnlDetail.Resize += (s, e) =>
+            {
+                int w = pnlDetail.ClientSize.Width - 28;
+                dtpEnd.Left = Math.Max(190, w - dtpEnd.Width);
+                cboStatus.Left = Math.Max(190, w - cboStatus.Width);
+                txtTitle.Width = w;
+                txtDescription.Width = w;
+
+                int buttonY = pnlDetail.Height - 48;
+                int gap = 8;
+                int buttonW = Math.Max(72, (w - gap * 3) / 4);
+                btnAdd = EnsureButton(btnAdd, pnlDetail, "THÊM", 0, buttonY, buttonW, 34, Gold, Color.Black); btnAdd.Left = 0;
+                btnUpdate = EnsureButton(btnUpdate, pnlDetail, "SỬA", buttonW + gap, buttonY, buttonW, 34, UiPaint.Accent, Color.White); btnUpdate.Left = buttonW + gap;
+                btnDelete = EnsureButton(btnDelete, pnlDetail, "XÓA", (buttonW + gap) * 2, buttonY, buttonW, 34, Color.FromArgb(180, 62, 62), Color.White); btnDelete.Left = (buttonW + gap) * 2;
+                btnClear = EnsureButton(btnClear, pnlDetail, "LÀM MỚI", (buttonW + gap) * 3, buttonY, buttonW, 34, InputBg, Gold); btnClear.Left = (buttonW + gap) * 3;
+            };
+
+            btnAdd = MakeButton(pnlDetail, "THÊM", 0, 280, 80, 34, Gold, Color.Black);
+            btnUpdate = MakeButton(pnlDetail, "SỬA", 88, 280, 80, 34, UiPaint.Accent, Color.White);
+            btnDelete = MakeButton(pnlDetail, "XÓA", 176, 280, 80, 34, Color.FromArgb(180, 62, 62), Color.White);
+            btnClear = MakeButton(pnlDetail, "LÀM MỚI", 264, 280, 90, 34, InputBg, Gold);
 
             btnAdd.Click += BtnAdd_Click;
             btnUpdate.Click += BtnUpdate_Click;
@@ -263,59 +460,92 @@ namespace PoolTournament
             btnClear.Click += BtnClear_Click;
         }
 
+        private static Button EnsureButton(Button? button, Control parent, string text, int x, int y, int w, int h, Color back, Color fore)
+        {
+            if (button != null) return button;
+            button = new Button
+            {
+                Text = text,
+                Location = new Point(x, y),
+                Size = new Size(w, h),
+                BackColor = back,
+                ForeColor = fore,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+            };
+            button.FlatAppearance.BorderSize = 0;
+            parent.Controls.Add(button);
+            return button;
+        }
+
         private void BuildPlayersPanel()
         {
             pnlPlayers = new Panel
             {
-                Location = new Point(760, 415),
-                Size = new Size(420, 285),
+                Dock = DockStyle.Fill,
                 BackColor = PanelBg,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Padding = new Padding(14, 10, 14, 10)
             };
-            this.Controls.Add(pnlPlayers);
 
             lblPlayers = new Label
             {
-                Text = "Chọn một giải đấu để quản lý cơ thủ",
+                Text = "CƠ THỦ THAM GIA",
                 ForeColor = Gold,
-                Font = new Font("Segoe UI", 10, FontStyle.Bold),
-                AutoSize = false,
-                Width = 390,
-                Height = 24,
-                Location = new Point(15, 10)
+                Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Top,
+                Height = 26,
+                TextAlign = ContentAlignment.MiddleLeft
             };
             pnlPlayers.Controls.Add(lblPlayers);
 
             lstParticipants = new ListBox
             {
-                Location = new Point(15, 38),
-                Size = new Size(390, 150),
+                Location = new Point(14, 42),
+                Width = 390,
+                Height = 82,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = InputBg,
-                ForeColor = Color.White,
+                ForeColor = UiPaint.TextMain,
                 BorderStyle = BorderStyle.None,
-                Font = new Font("Segoe UI", 10)
+                Font = new Font("Segoe UI", 9.5f)
             };
             pnlPlayers.Controls.Add(lstParticipants);
 
             cboPlayers = new ComboBox
             {
-                Location = new Point(15, 198),
+                Location = new Point(14, 132),
                 Width = 285,
+                Height = 30,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = InputBg,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10)
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 9.5f)
             };
             pnlPlayers.Controls.Add(cboPlayers);
 
-            btnAddPlayer = MakeButton(pnlPlayers, "+ Thêm", 310, 196, 95, 30, Gold, Color.Black);
-            btnRemovePlayer = MakeButton(pnlPlayers, "Xóa cơ thủ đã chọn khỏi giải", 15, 238, 390, 32,
-                Color.FromArgb(160, 40, 40), Color.White);
+            btnAddPlayer = MakeButton(pnlPlayers, "+ THÊM", 310, 132, 95, 30, Gold, Color.Black);
+            btnAddPlayer.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+            btnRemovePlayer = MakeButton(pnlPlayers, "XÓA CƠ THỦ ĐÃ CHỌN", 14, 168, 390, 30,
+                Color.FromArgb(180, 62, 62), Color.White);
+            btnRemovePlayer.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+
+            pnlPlayers.Resize += (s, e) =>
+            {
+                lstParticipants.Width = Math.Max(100, pnlPlayers.ClientSize.Width - 28);
+                lstParticipants.Height = Math.Max(40, pnlPlayers.Height - 150);
+                cboPlayers.Top = pnlPlayers.Height - 82;
+                cboPlayers.Width = Math.Max(100, pnlPlayers.ClientSize.Width - 123);
+                btnAddPlayer.Top = cboPlayers.Top;
+                btnAddPlayer.Left = pnlPlayers.ClientSize.Width - 109;
+                btnRemovePlayer.Top = pnlPlayers.Height - 42;
+                btnRemovePlayer.Width = pnlPlayers.ClientSize.Width - 28;
+            };
 
             btnAddPlayer.Click += BtnAddPlayer_Click;
             btnRemovePlayer.Click += BtnRemovePlayer_Click;
-
             RefreshPlayerSection();
         }
 
@@ -407,6 +637,9 @@ namespace PoolTournament
                 this.UseWaitCursor = false;
                 pnlDetail.Enabled = true;
                 pnlPlayers.Enabled = true;
+
+                if (!IsDisposed && this.FindForm() is PoolTournament.MainForm mainForm)
+                    _ = mainForm.RefreshDashboardDataAsync();
             }
         }
 
@@ -461,6 +694,11 @@ namespace PoolTournament
         // ==========================================
         private async Task RebindGridAsync(bool forceParticipants)
         {
+            lblTotalVal.Text = _tournaments.Count.ToString();
+            lblOngoingVal.Text = _tournaments.Count(t => t.Status == "ongoing").ToString();
+            lblDraftVal.Text = _tournaments.Count(t => t.Status == "draft").ToString();
+            lblCompletedVal.Text = _tournaments.Count(t => t.Status == "completed").ToString();
+
             string keyword = txtSearch.Text.Trim();
             string statusFilter = (cboFilter.SelectedItem as StatusItem)?.Value ?? "";
 
