@@ -63,12 +63,20 @@ namespace PoolTournament.Services
 
     public record GroupStanding(GroupModel Group, List<StandingRow> Rows);
 
+    // Kết quả xếp bàn tự động: số trận đã lên bàn, số trận còn chờ bàn, số bàn trống còn lại
+    public record AutoAssignResult(int Assigned, int Waiting, int FreeTablesLeft);
+
+    // Kết quả ghi tỉ số trực tiếp: Finished = true khi đã có người chạm RaceTo và trận được chốt
+    public record LiveScoreResult(int Score1, int Score2, bool Finished, Guid? WinnerId, string WinnerName);
+
     // ==========================================
     // SERVICE
     // ==========================================
     public static class TournamentService
     {
-        private const int PointsPerWin = 3;
+        // Luật thi đấu: đua tới 9 ván, ai chạm 9 trước thì thắng trận
+        public const int RaceTo = 9;
+        public const int PointsPerWin = 3;
 
         private static Supabase.Client Db =>
             SupabaseClient.Instance
@@ -112,7 +120,7 @@ namespace PoolTournament.Services
             return groups.Models.Count > 0;
         }
 
-        private static async Task<List<PlayerModel>> GetParticipantsAsync(Guid tournamentId)
+        public static async Task<List<PlayerModel>> GetParticipantsAsync(Guid tournamentId)
         {
             var parts = await Db.From<TournamentParticipantModel>()
                 .Where(x => x.TournamentId == tournamentId)
@@ -368,6 +376,11 @@ namespace PoolTournament.Services
             if (score1 == score2)
                 throw new ArgumentException("Trận Pool không có kết quả hòa.");
 
+            // Race to 9: người thắng phải chạm đúng 9 ván, người còn lại dưới 9
+            if (Math.Max(score1, score2) != RaceTo || Math.Min(score1, score2) >= RaceTo)
+                throw new ArgumentException(
+                    $"Trận đấu đua tới {RaceTo}: người thắng phải đạt đúng {RaceTo} ván, người còn lại dưới {RaceTo}.");
+
             var tournament = await GetTournamentAsync(match.TournamentId);
             if (tournament.Status != TournamentStatus.Ongoing)
                 throw new InvalidOperationException("Giải đấu không ở trạng thái đang diễn ra.");
@@ -399,6 +412,8 @@ namespace PoolTournament.Services
                         "Trận vòng sau đã bắt đầu, không thể sửa kết quả trận này.");
             }
 
+            // PostgREST requires object-valued selectors; nullable columns can box to null intentionally.
+#pragma warning disable CS8603
             // 1. Lưu kết quả
             await Db.From<MatchModel>()
                 .Where(x => x.Id == matchId)
@@ -432,6 +447,60 @@ namespace PoolTournament.Services
                 // Chung kết xong -> giải kết thúc
                 await SetTournamentStatusAsync(match.TournamentId, TournamentStatus.Completed);
             }
+#pragma warning restore CS8603
+        }
+
+        /// <summary>
+        /// Ghi tỉ số khi trận đang diễn ra (race to 9).
+        /// Chưa ai chạm 9: chỉ lưu tỉ số, trận vẫn đang đấu.
+        /// Có người chạm 9: chốt ngay người thắng, trả bàn, cập nhật điểm bảng xếp hạng
+        /// (hoặc đưa người thắng vào vòng sau / kết thúc giải nếu là chung kết).
+        /// </summary>
+        public static async Task<LiveScoreResult> UpdateLiveScoreAsync(Guid matchId, int score1, int score2)
+        {
+            var match = await Db.From<MatchModel>()
+                .Where(x => x.Id == matchId)
+                .Single()
+                ?? throw new InvalidOperationException("Không tìm thấy trận đấu.");
+
+            if (!match.Player1Id.HasValue || !match.Player2Id.HasValue)
+                throw new InvalidOperationException("Trận đấu chưa đủ 2 cơ thủ.");
+
+            if (match.Status == MatchStatus.Completed)
+                throw new InvalidOperationException("Trận đấu đã kết thúc, không thể ghi thêm tỉ số.");
+
+            if (score1 < 0 || score2 < 0)
+                throw new ArgumentException("Tỉ số không được âm.");
+
+            if (score1 > RaceTo || score2 > RaceTo || (score1 == RaceTo && score2 == RaceTo))
+                throw new ArgumentException($"Tỉ số tối đa là {RaceTo} (đua tới {RaceTo} ván).");
+
+            var tournament = await GetTournamentAsync(match.TournamentId);
+            if (tournament.Status != TournamentStatus.Ongoing)
+                throw new InvalidOperationException("Giải đấu không ở trạng thái đang diễn ra.");
+
+            // Có người chạm 9 -> chốt kết quả luôn
+            if (score1 == RaceTo || score2 == RaceTo)
+            {
+                await UpdateMatchResultAsync(matchId, score1, score2);
+
+                Guid winnerId = score1 == RaceTo ? match.Player1Id.Value : match.Player2Id.Value;
+                var winner = await Db.From<PlayerModel>()
+                    .Where(x => x.Id == winnerId)
+                    .Single();
+
+                return new LiveScoreResult(score1, score2, true, winnerId, winner?.FullName ?? "");
+            }
+
+#pragma warning disable CS8603
+            await Db.From<MatchModel>()
+                .Where(x => x.Id == matchId)
+                .Set(x => x.ScorePlayer1, score1)
+                .Set(x => x.ScorePlayer2, score2)
+                .Update();
+#pragma warning restore CS8603
+
+            return new LiveScoreResult(score1, score2, false, null, "");
         }
 
         // ---------- BẢNG XẾP HẠNG ----------
@@ -546,6 +615,20 @@ namespace PoolTournament.Services
             if (!sameTable && table.Status != TableStatus.Available)
                 throw new InvalidOperationException($"Bàn \"{table.TableName}\" đang không trống.");
 
+            // Một cơ thủ không thể đấu 2 trận cùng lúc (kể cả ở giải khác)
+            var ongoing = await Db.From<MatchModel>()
+                .Where(x => x.Status == MatchStatus.Ongoing)
+                .Get();
+
+            bool playerBusy = ongoing.Models.Any(o =>
+                o.Id != matchId &&
+                (o.Player1Id == match.Player1Id || o.Player2Id == match.Player1Id ||
+                 o.Player1Id == match.Player2Id || o.Player2Id == match.Player2Id));
+
+            if (playerBusy)
+                throw new InvalidOperationException(
+                    "Một trong hai cơ thủ đang thi đấu ở trận khác nên chưa thể xếp bàn.");
+
             // Đổi bàn: trả bàn cũ
             if (match.TableId.HasValue && !sameTable)
                 await ReleaseTableAsync(match.TableId.Value);
@@ -555,11 +638,13 @@ namespace PoolTournament.Services
             table.UpdatedAt = DateTime.UtcNow;
             await Db.From<TournamentTable>().Update(table);
 
+#pragma warning disable CS8603
             await Db.From<MatchModel>()
                 .Where(x => x.Id == matchId)
                 .Set(x => x.TableId, (Guid?)tableId)
                 .Set(x => x.Status, MatchStatus.Ongoing)
                 .Update();
+#pragma warning restore CS8603
         }
 
         public static async Task ReleaseTableAsync(Guid tableId)
@@ -573,6 +658,87 @@ namespace PoolTournament.Services
             table.CurrentMatchId = null; // cần NullValueHandling.Include trên model (xem hướng dẫn)
             table.UpdatedAt = DateTime.UtcNow;
             await Db.From<TournamentTable>().Update(table);
+        }
+
+        /// <summary>
+        /// Xếp bàn tự động: đưa các trận đã đủ 2 cơ thủ (chờ đấu, chưa có bàn) lên các bàn đang trống.
+        /// Ưu tiên vòng bảng trước, rồi nhánh loại trực tiếp từ vòng sớm đến chung kết.
+        /// Cơ thủ đang đấu ở trận khác sẽ được bỏ qua để trận sau không bị trùng người.
+        /// Truyền tournamentId để chỉ xếp cho một giải; bỏ trống để xếp cho mọi giải đang diễn ra.
+        /// </summary>
+        public static async Task<AutoAssignResult> AutoAssignTablesAsync(Guid? tournamentId = null)
+        {
+            var tourRes = await Db.From<TournamentModel>()
+                .Where(t => t.Status == TournamentStatus.Ongoing)
+                .Get();
+
+            var ongoingIds = tourRes.Models.Select(t => t.Id).ToHashSet();
+            if (tournamentId.HasValue)
+                ongoingIds.RemoveWhere(id => id != tournamentId.Value);
+
+            if (ongoingIds.Count == 0)
+                return new AutoAssignResult(0, 0, 0);
+
+            var matchRes = await Db.From<MatchModel>().Get();
+            var allMatches = matchRes.Models;
+
+            // Cơ thủ đang bận (đang đấu ở bất kỳ giải nào)
+            var busy = new HashSet<Guid>();
+            foreach (var m in allMatches.Where(m => m.Status == MatchStatus.Ongoing))
+            {
+                if (m.Player1Id.HasValue) busy.Add(m.Player1Id.Value);
+                if (m.Player2Id.HasValue) busy.Add(m.Player2Id.Value);
+            }
+
+            var candidates = allMatches
+                .Where(m => ongoingIds.Contains(m.TournamentId)
+                            && m.Status == MatchStatus.Pending
+                            && !m.TableId.HasValue
+                            && m.Player1Id.HasValue
+                            && m.Player2Id.HasValue)
+                .OrderBy(m => m.TournamentId)
+                .ThenBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
+                .ThenByDescending(m => RoundCode.IsKnockout(m.RoundName)
+                    ? RoundCode.KnockoutSize(m.RoundName) : 0)
+                .ThenBy(m => m.MatchNumber)
+                .ToList();
+
+            var tableRes = await Db.From<TournamentTable>().Get();
+            var freeTables = new Queue<TournamentTable>(tableRes.Models
+                .Where(t => t.IsActive
+                            && t.Status == TableStatus.Available
+                            && !t.CurrentMatchId.HasValue)
+                .OrderBy(t => t.SortOrder)
+                .ThenBy(t => t.TableName, StringComparer.OrdinalIgnoreCase));
+
+            int assigned = 0;
+
+            foreach (var m in candidates)
+            {
+                if (freeTables.Count == 0) break;
+
+                Guid p1 = m.Player1Id!.Value;
+                Guid p2 = m.Player2Id!.Value;
+                if (busy.Contains(p1) || busy.Contains(p2)) continue;
+
+                var table = freeTables.Dequeue();
+
+                try
+                {
+                    await AssignTableAsync(m.Id, table.Id);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Bàn/trận vừa bị thay đổi ở nơi khác: bỏ qua trận này, thử trận kế tiếp
+                    continue;
+                }
+
+                busy.Add(p1);
+                busy.Add(p2);
+                assigned++;
+            }
+
+            return new AutoAssignResult(assigned, candidates.Count - assigned, freeTables.Count);
         }
 
         // ---------- HỦY BỐC THĂM / XÓA GIẢI ----------

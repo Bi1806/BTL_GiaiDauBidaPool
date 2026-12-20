@@ -15,13 +15,13 @@ namespace PoolTournament.Models
         public new string TableName { get; set; } = "";
 
         [Column("status")]
-        public string Status { get; set; }
+        public string Status { get; set; } = string.Empty;
 
         [Column("table_type")]
-        public string TableType { get; set; }
+        public string TableType { get; set; } = string.Empty;
 
         [Column("location")]
-        public string Location { get; set; }
+        public string Location { get; set; } = string.Empty;
 
         [Column("sort_order")]
         public int SortOrder { get; set; }

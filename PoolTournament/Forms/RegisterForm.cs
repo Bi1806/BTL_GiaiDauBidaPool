@@ -21,14 +21,14 @@ namespace PoolTournament
         private static readonly Color TextMuted = Color.FromArgb(148, 179, 166);   // #94B3A6
         private static readonly Color TextDark = Color.FromArgb(14, 24, 20);
 
-        private Panel pnlRegister;
-        private TextBox txtFullName;
-        private TextBox txtUsername;
-        private TextBox txtEmail;
-        private TextBox txtPassword;
-        private TextBox txtConfirmPassword;
-        private Button btnRegister;
-        private Button btnBack;
+        private Panel pnlRegister = null!;
+        private TextBox txtFullName = null!;
+        private TextBox txtUsername = null!;
+        private TextBox txtEmail = null!;
+        private TextBox txtPassword = null!;
+        private TextBox txtConfirmPassword = null!;
+        private Button btnRegister = null!;
+        private Button btnBack = null!;
 
         public RegisterForm()
         {
@@ -190,7 +190,7 @@ namespace PoolTournament
             tlp.Controls.Add(control, 0, rowIndex);
         }
 
-        private void PnlRegister_Paint(object sender, PaintEventArgs e)
+        private void PnlRegister_Paint(object? sender, PaintEventArgs e)
         {
             using (var borderPen = new Pen(BorderFelt, 1))
             {
@@ -345,7 +345,7 @@ namespace PoolTournament
         // ==========================================
         // XỬ LÝ ĐĂNG KÝ VỚI SUPABASE
         // ==========================================
-        private async void BtnRegister_Click(object sender, EventArgs e)
+        private async void BtnRegister_Click(object? sender, EventArgs e)
         {
             string fullName = txtFullName.Text.Trim();
             string username = txtUsername.Text.Trim();
@@ -435,10 +435,16 @@ namespace PoolTournament
 
             try
             {
-                if (SupabaseClient.Instance == null)
+                var client = SupabaseClient.Instance;
+                if (client == null)
+                {
                     await SupabaseClient.InitializeAsync();
+                    client = SupabaseClient.Instance;
+                }
+                if (client == null)
+                    throw new InvalidOperationException("Không thể khởi tạo kết nối Supabase.");
 
-                var checkUserResp = await SupabaseClient.Instance
+                var checkUserResp = await client
                     .From<RegisterUser>()
                     .Where(x => x.Username == username)
                     .Get();
@@ -450,7 +456,7 @@ namespace PoolTournament
                     return;
                 }
 
-                var checkEmailResp = await SupabaseClient.Instance
+                var checkEmailResp = await client
                     .From<RegisterUser>()
                     .Where(x => x.Email == email)
                     .Get();
@@ -471,7 +477,7 @@ namespace PoolTournament
                     Role = "referee"
                 };
 
-                await SupabaseClient.Instance.From<RegisterUser>().Insert(newUser);
+                await client.From<RegisterUser>().Insert(newUser);
 
                 MessageBox.Show("Đăng ký tài khoản thành công!", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 this.Close();

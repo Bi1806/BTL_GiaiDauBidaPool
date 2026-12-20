@@ -11,10 +11,10 @@ namespace PoolTournament.Models
         public Guid Id { get; set; }
 
         [Column("title")]
-        public string Title { get; set; }
+        public string Title { get; set; } = string.Empty;
 
         [Column("description")]
-        public string Description { get; set; }
+        public string Description { get; set; } = string.Empty;
 
         [Column("start_date")]
         public DateTime StartDate { get; set; }
@@ -26,7 +26,7 @@ namespace PoolTournament.Models
         public int MaxParticipants { get; set; }
 
         [Column("status")]
-        public string Status { get; set; } // 'draft', 'ongoing', 'completed', 'cancelled'
+        public string Status { get; set; } = string.Empty; // 'draft', 'ongoing', 'completed', 'cancelled'
 
         [Column("created_at")]
         public DateTime CreatedAt { get; set; }

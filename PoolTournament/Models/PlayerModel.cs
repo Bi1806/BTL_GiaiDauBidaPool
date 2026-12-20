@@ -11,22 +11,22 @@ namespace PoolTournament.Models
         public Guid Id { get; set; }
 
         [Column("full_name")]
-        public string FullName { get; set; }
+        public string FullName { get; set; } = string.Empty;
 
         [Column("phone")]
-        public string Phone { get; set; }
+        public string Phone { get; set; } = string.Empty;
 
         [Column("email")]
-        public string Email { get; set; }
+        public string Email { get; set; } = string.Empty;
 
         [Column("rank_level")]
-        public string RankLevel { get; set; }
+        public string RankLevel { get; set; } = string.Empty;
 
         [Column("status")]
-        public string Status { get; set; }
+        public string Status { get; set; } = string.Empty;
 
         [Column("avatar_url")]
-        public string AvatarUrl { get; set; }
+        public string AvatarUrl { get; set; } = string.Empty;
 
         [Column("created_at")]
         public DateTime CreatedAt { get; set; }

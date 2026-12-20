@@ -480,36 +480,55 @@ namespace PoolTournament.Forms
     }
 
     // ==========================================
-    // 3. POPUP CẬP NHẬT TỶ SỐ TRẬN ĐANG ĐẤU
+    // 3. POPUP GHI TỶ SỐ TRẬN ĐANG ĐẤU (ĐUA TỚI 9)
+    //    Bấm +/- để ghi từng ván. Ai chạm 9 trước thì thắng:
+    //    kết quả được chốt ngay, người thắng được tính điểm và bàn được trả.
     // ==========================================
     internal sealed class UpdateScoreDialog : Form
     {
         private readonly ActiveMatchInfo _match;
-        private readonly NumericUpDown _nud1;
-        private readonly NumericUpDown _nud2;
-        private readonly Button _btnSave;
+        private readonly bool _isGroup;
+
+        private Label _lblScore1 = null!, _lblScore2 = null!;
+        private Label _lblNeed1 = null!, _lblNeed2 = null!;
+        private Button _btnMinus1 = null!, _btnPlus1 = null!;
+        private Button _btnMinus2 = null!, _btnPlus2 = null!;
+        private Button _btnClose = null!;
+        private Label _lblStatus = null!;
+
+        private int _s1, _s2;
         private bool _busy;
+
+        public bool Changed { get; private set; }
+        public bool Finished { get; private set; }
+        public string WinnerName { get; private set; } = "";
+        public int FinalScore1 => _s1;
+        public int FinalScore2 => _s2;
 
         public UpdateScoreDialog(string tableName, ActiveMatchInfo match)
         {
             _match = match;
+            _isGroup = match.RoundDisplay == RoundCode.Display(RoundCode.Group);
+            _s1 = Math.Clamp(match.Score1, 0, TournamentService.RaceTo);
+            _s2 = Math.Clamp(match.Score2, 0, TournamentService.RaceTo);
 
-            Text = $"Cập nhật tỷ số - {tableName}";
+            Text = $"Ghi tỷ số - {tableName}";
             BackColor = PoolTableTheme.FeltBg;
             ForeColor = PoolTableTheme.TextLight;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(460, 250);
+            ClientSize = new Size(540, 390);
             PoolTableTheme.ApplyDialogChrome(this);
 
             Controls.Add(new Label
             {
-                Text = $"📊  CẬP NHẬT TỶ SỐ ({tableName.ToUpper()})",
+                Text = $"📊  GHI TỶ SỐ ({tableName.ToUpper()})",
                 ForeColor = PoolTableTheme.Gold,
                 Font = new Font("Segoe UI", 12f, FontStyle.Bold),
                 AutoSize = true,
+                UseMnemonic = false,
                 Location = new Point(20, 16)
             });
 
@@ -519,95 +538,193 @@ namespace PoolTournament.Forms
                 ForeColor = PoolTableTheme.TextMuted,
                 Font = new Font("Segoe UI", 9.5f),
                 AutoSize = true,
-                Location = new Point(20, 48)
+                UseMnemonic = false,
+                Location = new Point(20, 46)
             });
 
+            Controls.Add(new Label
+            {
+                Text = $"Đua tới {TournamentService.RaceTo} ván: ai chạm {TournamentService.RaceTo} trước sẽ thắng, hệ thống tự chốt kết quả và trả bàn.",
+                ForeColor = PoolTableTheme.Amber,
+                Font = new Font("Segoe UI", 9f),
+                AutoSize = true,
+                UseMnemonic = false,
+                Location = new Point(20, 72)
+            });
+
+            BuildPlayerRow(104, match.Player1Name,
+                out _lblScore1, out _lblNeed1, out _btnMinus1, out _btnPlus1);
+            BuildPlayerRow(190, match.Player2Name,
+                out _lblScore2, out _lblNeed2, out _btnMinus2, out _btnPlus2);
+
+            _btnMinus1.Click += async (s, e) => await ChangeAsync(-1, 0);
+            _btnPlus1.Click += async (s, e) => await ChangeAsync(1, 0);
+            _btnMinus2.Click += async (s, e) => await ChangeAsync(0, -1);
+            _btnPlus2.Click += async (s, e) => await ChangeAsync(0, 1);
+
+            _lblStatus = new Label
+            {
+                Location = new Point(20, 282),
+                Size = new Size(500, 48),
+                ForeColor = PoolTableTheme.TextMuted,
+                Font = new Font("Segoe UI", 10f),
+                UseMnemonic = false,
+                Text = "Đang thi đấu. Bấm + khi cơ thủ thắng một ván."
+            };
+            Controls.Add(_lblStatus);
+
+            _btnClose = PoolTableTheme.MakeBtn("Đóng", 150, 38, PoolTableTheme.CardBg, PoolTableTheme.TextLight);
+            _btnClose.Location = new Point(370, 338);
+            _btnClose.Click += (s, e) => Close();
+            Controls.Add(_btnClose);
+
+            FormClosing += (s, e) =>
+            {
+                if (_busy) e.Cancel = true;
+            };
+
+            Render();
+        }
+
+        private void BuildPlayerRow(int y, string name,
+            out Label lblScore, out Label lblNeed, out Button btnMinus, out Button btnPlus)
+        {
             var pnl = new Panel
             {
-                Location = new Point(20, 82),
-                Size = new Size(420, 92),
+                Location = new Point(20, y),
+                Size = new Size(500, 76),
                 BackColor = PoolTableTheme.CardBg
             };
 
-            var lblP1 = new Label
+            pnl.Controls.Add(new Label
             {
-                Text = match.Player1Name,
+                Text = name,
                 ForeColor = PoolTableTheme.TextLight,
-                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-                Location = new Point(14, 16),
-                Size = new Size(270, 24)
-            };
-            _nud1 = new NumericUpDown
-            {
-                Location = new Point(310, 14),
-                Width = 85,
-                Minimum = 0,
-                Maximum = 99,
-                Value = Math.Clamp(match.Score1, 0, 99),
-                BackColor = PoolTableTheme.InputBg,
-                ForeColor = PoolTableTheme.Gold,
-                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
-                TextAlign = HorizontalAlignment.Center
-            };
+                Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+                AutoEllipsis = true,
+                UseMnemonic = false,
+                Location = new Point(14, 12),
+                Size = new Size(250, 26)
+            });
 
-            var lblP2 = new Label
+            lblNeed = new Label
             {
-                Text = match.Player2Name,
-                ForeColor = PoolTableTheme.TextLight,
-                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-                Location = new Point(14, 54),
-                Size = new Size(270, 24)
+                ForeColor = PoolTableTheme.TextMuted,
+                Font = new Font("Segoe UI", 9f),
+                UseMnemonic = false,
+                Location = new Point(14, 44),
+                Size = new Size(250, 22)
             };
-            _nud2 = new NumericUpDown
-            {
-                Location = new Point(310, 52),
-                Width = 85,
-                Minimum = 0,
-                Maximum = 99,
-                Value = Math.Clamp(match.Score2, 0, 99),
-                BackColor = PoolTableTheme.InputBg,
-                ForeColor = PoolTableTheme.Gold,
-                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
-                TextAlign = HorizontalAlignment.Center
-            };
+            pnl.Controls.Add(lblNeed);
 
-            pnl.Controls.AddRange(new Control[] { lblP1, _nud1, lblP2, _nud2 });
+            btnMinus = PoolTableTheme.MakeBtn("−", 56, 46, PoolTableTheme.Red, Color.White);
+            btnMinus.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
+            btnMinus.Location = new Point(270, 15);
+            pnl.Controls.Add(btnMinus);
+
+            lblScore = new Label
+            {
+                Text = "0",
+                ForeColor = PoolTableTheme.Gold,
+                Font = new Font("Segoe UI", 26f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false,
+                Location = new Point(330, 12),
+                Size = new Size(80, 52)
+            };
+            pnl.Controls.Add(lblScore);
+
+            btnPlus = PoolTableTheme.MakeBtn("+", 56, 46, PoolTableTheme.Green, Color.Black);
+            btnPlus.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
+            btnPlus.Location = new Point(420, 15);
+            pnl.Controls.Add(btnPlus);
+
             Controls.Add(pnl);
-
-            _btnSave = PoolTableTheme.MakeBtn("💾 Lưu kết quả & Trả bàn", 210, 36, PoolTableTheme.Gold, Color.Black);
-            _btnSave.Location = new Point(100, 194);
-            _btnSave.Click += async (s, e) => await SaveAsync();
-            Controls.Add(_btnSave);
-
-            var btnClose = PoolTableTheme.MakeBtn("Hủy", 120, 36, PoolTableTheme.CardBg, PoolTableTheme.TextLight);
-            btnClose.Location = new Point(320, 194);
-            btnClose.Click += (s, e) => Close();
-            Controls.Add(btnClose);
-
-            AcceptButton = _btnSave;
         }
 
-        private async Task SaveAsync()
+        // Vẽ lại tỉ số, số ván còn thiếu và trạng thái các nút
+        private void Render()
         {
-            if (_busy) return;
+            int race = TournamentService.RaceTo;
+
+            _lblScore1.Text = _s1.ToString();
+            _lblScore2.Text = _s2.ToString();
+
+            if (Finished)
+            {
+                bool p1Won = _s1 >= race;
+                _lblNeed1.Text = p1Won ? "🏆 Thắng trận" : "";
+                _lblNeed2.Text = p1Won ? "" : "🏆 Thắng trận";
+                _lblNeed1.ForeColor = _lblNeed2.ForeColor = PoolTableTheme.Green;
+                _lblScore1.ForeColor = p1Won ? PoolTableTheme.Green : PoolTableTheme.TextMuted;
+                _lblScore2.ForeColor = p1Won ? PoolTableTheme.TextMuted : PoolTableTheme.Green;
+            }
+            else
+            {
+                _lblNeed1.Text = $"Còn {race - _s1} ván để thắng";
+                _lblNeed2.Text = $"Còn {race - _s2} ván để thắng";
+            }
+
+            _btnClose.Text = Finished ? "Hoàn tất" : "Đóng";
+
+            bool canEdit = !_busy && !Finished;
+            _btnMinus1.Enabled = canEdit && _s1 > 0;
+            _btnMinus2.Enabled = canEdit && _s2 > 0;
+            _btnPlus1.Enabled = canEdit && _s1 < race;
+            _btnPlus2.Enabled = canEdit && _s2 < race;
+        }
+
+        private async Task ChangeAsync(int d1, int d2)
+        {
+            if (_busy || Finished) return;
+
+            int n1 = _s1 + d1;
+            int n2 = _s2 + d2;
+            if (n1 < 0 || n2 < 0 || n1 > TournamentService.RaceTo || n2 > TournamentService.RaceTo)
+                return;
+
             _busy = true;
-            _btnSave.Enabled = false;
+            Render();
+
             try
             {
-                await TournamentService.UpdateMatchResultAsync(
-                    _match.MatchId,
-                    (int)_nud1.Value,
-                    (int)_nud2.Value);
-                DialogResult = DialogResult.OK;
+                // Mỗi lần bấm đều lưu ngay; chạm 9 thì service tự chốt kết quả
+                var r = await TournamentService.UpdateLiveScoreAsync(_match.MatchId, n1, n2);
+
+                _s1 = r.Score1;
+                _s2 = r.Score2;
+                Changed = true;
+
+                if (r.Finished)
+                {
+                    Finished = true;
+                    WinnerName = r.WinnerName;
+
+                    string extra = _isGroup
+                        ? $"+{TournamentService.PointsPerWin} điểm vào bảng xếp hạng"
+                        : _match.RoundDisplay == RoundCode.Display(RoundCode.Knockout(2))
+                            ? "vô địch giải đấu"
+                            : "đi tiếp vào vòng sau";
+
+                    _lblStatus.ForeColor = PoolTableTheme.Green;
+                    _lblStatus.Text =
+                        $"🏆 {WinnerName} thắng {_s1} - {_s2}  ·  {extra}  ·  đã trả bàn.";
+                }
+                else
+                {
+                    _lblStatus.ForeColor = PoolTableTheme.TextMuted;
+                    _lblStatus.Text = $"Đang thi đấu: {_s1} - {_s2}. Tỉ số đã được lưu.";
+                }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Không thể lưu kết quả", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                _btnSave.Enabled = true;
+                MessageBox.Show(ex.Message, "Không thể ghi tỉ số",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
                 _busy = false;
+                Render();
             }
         }
     }

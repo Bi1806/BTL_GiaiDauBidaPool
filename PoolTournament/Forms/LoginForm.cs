@@ -21,8 +21,8 @@ namespace PoolTournament
         private static readonly Color TextIvory = Color.FromArgb(241, 245, 242);   // #F1F5F2
         private static readonly Color TextMuted = Color.FromArgb(148, 179, 166);   // #94B3A6
 
-        private PictureBox logo;
-        private Button btnRegister;
+        private PictureBox? logo;
+        private Button btnRegister = null!;
 
         public LoginForm()
         {
@@ -94,9 +94,10 @@ namespace PoolTournament
             tlpCard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 348F));
 
             // 1. Logo (tự ẩn nếu không có file img/logo.png)
-            if (TryCreateLogo(out logo))
+            if (TryCreateLogo(out var createdLogo) && createdLogo != null)
             {
-                AddRow(tlpCard, logo);
+                logo = createdLogo;
+                AddRow(tlpCard, createdLogo);
             }
 
             // 2. Tiêu đề chính
@@ -207,7 +208,7 @@ namespace PoolTournament
             tlp.Controls.Add(control, 0, rowIndex);
         }
 
-        private void PnlLogin_Paint(object sender, PaintEventArgs e)
+        private void PnlLogin_Paint(object? sender, PaintEventArgs e)
         {
             // Viền phẳng 1px + thanh vàng đồng 3px trên đỉnh thẻ (không cấp phát Path/Gradient)
             using (var borderPen = new Pen(BorderFelt, 1))
@@ -240,7 +241,7 @@ namespace PoolTournament
             }
         }
 
-        private bool TryCreateLogo(out PictureBox pic)
+        private bool TryCreateLogo(out PictureBox? pic)
         {
             pic = null;
             string[] candidates =
@@ -384,7 +385,7 @@ namespace PoolTournament
             return borderPanel;
         }
 
-        private void BtnRegister_Click(object sender, EventArgs e)
+        private void BtnRegister_Click(object? sender, EventArgs e)
         {
             using (RegisterForm registerForm = new RegisterForm())
             {

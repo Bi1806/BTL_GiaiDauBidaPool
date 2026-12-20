@@ -724,7 +724,8 @@ namespace PoolTournament
             {
                 dgvTournaments.DataSource = rows;
 
-                if (dgvTournaments.Columns["Id"] != null) dgvTournaments.Columns["Id"].Visible = false;
+                var idColumn = dgvTournaments.Columns["Id"];
+                if (idColumn != null) idColumn.Visible = false;
                 SetHeader("Title", "Tên giải", 200);
                 SetHeader("StartDate", "Bắt đầu", 90);
                 SetHeader("EndDate", "Kết thúc", 90);

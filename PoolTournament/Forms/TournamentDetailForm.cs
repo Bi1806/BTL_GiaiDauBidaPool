@@ -216,10 +216,10 @@ namespace PoolTournament
             var lblScore = UiTheme.MakeLabel("Tỉ số:", 10f, false, UiTheme.Muted);
             lblScore.Margin = new Padding(0, 7, 6, 0);
 
-            _nud1 = UiTheme.MakeNumber(0, 99, 0, 60);
+            _nud1 = UiTheme.MakeNumber(0, TournamentService.RaceTo, 0, 60);
             var dash = UiTheme.MakeLabel("-", 12f, true);
             dash.Margin = new Padding(0, 5, 10, 0);
-            _nud2 = UiTheme.MakeNumber(0, 99, 0, 60);
+            _nud2 = UiTheme.MakeNumber(0, TournamentService.RaceTo, 0, 60);
 
             _btnSave = UiTheme.MakeButton("LƯU KẾT QUẢ", 140, 32, UiTheme.Gold, Color.Black);
             _btnSave.Click += async (s, e) => await SaveAsync();
@@ -390,8 +390,9 @@ namespace PoolTournament
             if (current != null) _cboTable.SelectedItem = current;
             else if (_cboTable.Items.Count > 0) _cboTable.SelectedIndex = 0;
 
-            _nud1.Value = m.Status == MatchStatus.Completed ? Math.Clamp(m.ScorePlayer1, 0, 99) : 0;
-            _nud2.Value = m.Status == MatchStatus.Completed ? Math.Clamp(m.ScorePlayer2, 0, 99) : 0;
+            bool hasScore = m.Status == MatchStatus.Completed || m.Status == MatchStatus.Ongoing;
+            _nud1.Value = hasScore ? Math.Clamp(m.ScorePlayer1, 0, TournamentService.RaceTo) : 0;
+            _nud2.Value = hasScore ? Math.Clamp(m.ScorePlayer2, 0, TournamentService.RaceTo) : 0;
 
             _nud1.Enabled = _nud2.Enabled = ready && _canEdit;
             _btnSave.Enabled = ready && _canEdit;
@@ -454,6 +455,7 @@ namespace PoolTournament
         private Label _lblTitle = null!;
         private Label _lblStatus = null!;
         private Button _btnReload = null!;
+        private Button _btnAutoAssign = null!;
         private readonly Label[] _steps = new Label[4];
         private readonly Button[] _tabButtons = new Button[3];
         private readonly Panel[] _tabs = new Panel[3];
@@ -523,9 +525,17 @@ namespace PoolTournament
             _btnReload = UiTheme.MakeButton("⟳ Tải lại", 100, 32, UiTheme.InputBg, UiTheme.Gold);
             _btnReload.Top = 12;
             _btnReload.Click += async (s, e) => await RunAsync(ReloadAsync);
+            _btnAutoAssign = UiTheme.MakeButton("🎱 Xếp bàn tự động", 180, 32, UiTheme.Gold, Color.Black);
+            _btnAutoAssign.Top = 12;
+            _btnAutoAssign.Click += BtnAutoAssign_Click;
             header.Controls.Add(_lblTitle);
             header.Controls.Add(_btnReload);
-            header.Resize += (s, e) => _btnReload.Left = header.Width - _btnReload.Width - 20;
+            header.Controls.Add(_btnAutoAssign);
+            header.Resize += (s, e) =>
+            {
+                _btnReload.Left = header.Width - _btnReload.Width - 20;
+                _btnAutoAssign.Left = _btnReload.Left - _btnAutoAssign.Width - 10;
+            };
             _root.Controls.Add(header, 0, 0);
 
             // ----- hàng 1: các bước -----
@@ -829,6 +839,8 @@ namespace PoolTournament
                 : 0;
 
             UpdateStepper(stage);
+            _btnAutoAssign.Enabled = _tournament.Status == TournamentStatus.Ongoing
+                && (HasGroupStage || HasKnockout);
             UpdateDrawTab();
             BindStandings();
             UpdateGenButton();
@@ -1042,9 +1054,10 @@ namespace PoolTournament
             await RunAsync(async () =>
             {
                 await TournamentService.DrawGroupStageAsync(_tournamentId, groups);
+                string assignNote = await TryAutoAssignAsync();
                 await ReloadAsync();
                 ShowTab(1);
-                Toast("Đã bốc thăm và tạo lịch thi đấu vòng bảng.");
+                Toast("Đã bốc thăm và tạo lịch thi đấu vòng bảng." + assignNote);
             });
         }
 
@@ -1059,9 +1072,10 @@ namespace PoolTournament
             await RunAsync(async () =>
             {
                 await TournamentService.DrawKnockoutOnlyAsync(_tournamentId);
+                string assignNote = await TryAutoAssignAsync();
                 await ReloadAsync();
                 ShowTab(2);
-                Toast("Đã bốc thăm và lập nhánh đấu.");
+                Toast("Đã bốc thăm và lập nhánh đấu." + assignNote);
             });
         }
 
@@ -1101,6 +1115,42 @@ namespace PoolTournament
                 await ReloadAsync();
                 ShowTab(2);
                 Toast("Đã tạo nhánh loại trực tiếp.");
+            });
+        }
+
+        // Đưa các trận đã đủ 2 cơ thủ lên các bàn đang trống (dùng sau khi bốc thăm)
+        private async Task<string> TryAutoAssignAsync()
+        {
+            try
+            {
+                var r = await TournamentService.AutoAssignTablesAsync(_tournamentId);
+                if (r.Assigned == 0)
+                    return r.Waiting > 0 ? " Chưa có bàn trống để xếp." : "";
+
+                return r.Waiting > 0
+                    ? $" Đã xếp {r.Assigned} trận lên bàn, còn {r.Waiting} trận chờ."
+                    : $" Đã xếp {r.Assigned} trận lên bàn.";
+            }
+            catch (Exception ex)
+            {
+                return " Chưa xếp được bàn: " + ex.Message;
+            }
+        }
+
+        private async void BtnAutoAssign_Click(object? sender, EventArgs e)
+        {
+            await RunAsync(async () =>
+            {
+                var r = await TournamentService.AutoAssignTablesAsync(_tournamentId);
+                await ReloadAsync();
+
+                Toast(r.Assigned == 0
+                    ? (r.Waiting > 0
+                        ? "Chưa xếp được trận nào (hết bàn trống hoặc cơ thủ đang bận)."
+                        : "Không có trận nào cần xếp bàn.")
+                    : r.Waiting > 0
+                        ? $"Đã xếp {r.Assigned} trận lên bàn, còn {r.Waiting} trận chờ."
+                        : $"Đã xếp {r.Assigned} trận lên bàn.");
             });
         }
 

@@ -26,9 +26,9 @@ namespace PoolTournament
 
         private List<PlayerModel> _allPlayersCache = new List<PlayerModel>();
         private List<TournamentModel> _allTournamentsCache = new List<TournamentModel>();
-        private CancellationTokenSource _selectionCts;
+        private CancellationTokenSource? _selectionCts;
         private Guid? _selectedPlayerId = null;
-        private string _selectedLocalImagePath = null;
+        private string? _selectedLocalImagePath;
         private bool _suppressSelectionChanged = false;
 
         public PlayerForm()
@@ -66,7 +66,7 @@ namespace PoolTournament
             splitContainer.SplitterDistance = Math.Clamp(want, min1, max);
         }
 
-        private async void PlayerForm_Load(object sender, EventArgs e)
+        private async void PlayerForm_Load(object? sender, EventArgs e)
         {
             ApplySplitterRatio();
             try
@@ -113,7 +113,7 @@ namespace PoolTournament
             }
         }
 
-        private void SetAvatarImage(byte[] imageBytes)
+        private void SetAvatarImage(byte[]? imageBytes)
         {
             var oldImg = picAvatar.Image;
             if (imageBytes == null || imageBytes.Length == 0)
@@ -130,7 +130,7 @@ namespace PoolTournament
             oldImg?.Dispose();
         }
 
-        private async Task<string> UploadAvatarToSupabaseAsync(string localFilePath)
+        private async Task<string> UploadAvatarToSupabaseAsync(string? localFilePath)
         {
             if (string.IsNullOrEmpty(localFilePath) || !File.Exists(localFilePath))
                 return txtAvatarUrl.Text.Trim();
@@ -167,7 +167,7 @@ namespace PoolTournament
                 return;
             }
 
-            if (_avatarCache.TryGetValue(url, out byte[] cachedBytes))
+            if (_avatarCache.TryGetValue(url, out byte[]? cachedBytes) && cachedBytes != null)
             {
                 SetAvatarImage(cachedBytes);
                 return;
@@ -249,13 +249,20 @@ namespace PoolTournament
             dgvPlayers.SuspendLayout();
             dgvPlayers.DataSource = displayList;
 
-            if (dgvPlayers.Columns["Id"] != null) dgvPlayers.Columns["Id"].Visible = false;
-            if (dgvPlayers.Columns["AvatarUrl"] != null) dgvPlayers.Columns["AvatarUrl"].Visible = false;
-            if (dgvPlayers.Columns["FullName"] != null) dgvPlayers.Columns["FullName"].HeaderText = "Họ và Tên";
-            if (dgvPlayers.Columns["Phone"] != null) dgvPlayers.Columns["Phone"].HeaderText = "Số điện thoại";
-            if (dgvPlayers.Columns["Email"] != null) dgvPlayers.Columns["Email"].HeaderText = "Email";
-            if (dgvPlayers.Columns["RankLevel"] != null) dgvPlayers.Columns["RankLevel"].HeaderText = "Hạng";
-            if (dgvPlayers.Columns["Status"] != null) dgvPlayers.Columns["Status"].HeaderText = "Trạng thái";
+            var idColumn = dgvPlayers.Columns["Id"];
+            if (idColumn != null) idColumn.Visible = false;
+            var avatarColumn = dgvPlayers.Columns["AvatarUrl"];
+            if (avatarColumn != null) avatarColumn.Visible = false;
+            var nameColumn = dgvPlayers.Columns["FullName"];
+            if (nameColumn != null) nameColumn.HeaderText = "Họ và Tên";
+            var phoneColumn = dgvPlayers.Columns["Phone"];
+            if (phoneColumn != null) phoneColumn.HeaderText = "Số điện thoại";
+            var emailColumn = dgvPlayers.Columns["Email"];
+            if (emailColumn != null) emailColumn.HeaderText = "Email";
+            var rankColumn = dgvPlayers.Columns["RankLevel"];
+            if (rankColumn != null) rankColumn.HeaderText = "Hạng";
+            var statusColumn = dgvPlayers.Columns["Status"];
+            if (statusColumn != null) statusColumn.HeaderText = "Trạng thái";
 
             dgvPlayers.ClearSelection();
             dgvPlayers.ResumeLayout();
@@ -313,14 +320,18 @@ namespace PoolTournament
                     StatusText = GetStatusDisplay(t.Status)
                 }).ToList();
 
-                if (dgvTournaments.Columns["Title"] != null)
+                var titleColumn = dgvTournaments.Columns["Title"];
+                if (titleColumn != null)
                 {
-                    dgvTournaments.Columns["Title"].HeaderText = "Tên giải đấu";
-                    dgvTournaments.Columns["Title"].FillWeight = 200;
+                    titleColumn.HeaderText = "Tên giải đấu";
+                    titleColumn.FillWeight = 200;
                 }
-                if (dgvTournaments.Columns["StartDate"] != null) dgvTournaments.Columns["StartDate"].HeaderText = "Bắt đầu";
-                if (dgvTournaments.Columns["EndDate"] != null) dgvTournaments.Columns["EndDate"].HeaderText = "Kết thúc";
-                if (dgvTournaments.Columns["StatusText"] != null) dgvTournaments.Columns["StatusText"].HeaderText = "Trạng thái";
+                var startDateColumn = dgvTournaments.Columns["StartDate"];
+                if (startDateColumn != null) startDateColumn.HeaderText = "Bắt đầu";
+                var endDateColumn = dgvTournaments.Columns["EndDate"];
+                if (endDateColumn != null) endDateColumn.HeaderText = "Kết thúc";
+                var statusTextColumn = dgvTournaments.Columns["StatusText"];
+                if (statusTextColumn != null) statusTextColumn.HeaderText = "Trạng thái";
                 dgvTournaments.ResumeLayout();
 
                 int ongoingCount = matchingTournaments.Count(t => t.Status == "ongoing");
@@ -357,7 +368,7 @@ namespace PoolTournament
                     FullName = txtFullName.Text.Trim(),
                     Phone = txtPhone.Text.Trim(),
                     Email = txtEmail.Text.Trim().ToLowerInvariant(),
-                    RankLevel = cbRankLevel.SelectedItem?.ToString(),
+                    RankLevel = cbRankLevel.SelectedItem!.ToString()!,
                     Status = cbStatus.SelectedItem?.ToString() ?? "active",
                     AvatarUrl = avatarUrl,
                     CreatedAt = DateTime.UtcNow
@@ -400,7 +411,7 @@ namespace PoolTournament
                     .Set(x => x.FullName, txtFullName.Text.Trim())
                     .Set(x => x.Phone, txtPhone.Text.Trim())
                     .Set(x => x.Email, txtEmail.Text.Trim().ToLowerInvariant())
-                    .Set(x => x.RankLevel, cbRankLevel.SelectedItem?.ToString())
+                    .Set(x => x.RankLevel, cbRankLevel.SelectedItem!.ToString()!)
                     .Set(x => x.Status, cbStatus.SelectedItem?.ToString() ?? "active")
                     .Set(x => x.AvatarUrl, avatarUrl)
                     .Update();
@@ -468,7 +479,7 @@ namespace PoolTournament
 
         #region Sự kiện chọn dòng (Debounce + Chạy song song)
 
-        private async void DgvPlayers_SelectionChanged(object sender, EventArgs e)
+        private async void DgvPlayers_SelectionChanged(object? sender, EventArgs e)
         {
             if (_suppressSelectionChanged) return;
             if (dgvPlayers.SelectedRows.Count == 0 || dgvPlayers.CurrentRow == null || dgvPlayers.CurrentRow.Cells["Id"].Value == null)
@@ -511,7 +522,7 @@ namespace PoolTournament
 
         #region Trợ lý & Kiểm tra dữ liệu (Validation)
 
-        private void TxtPhone_KeyPress(object sender, KeyPressEventArgs e)
+        private void TxtPhone_KeyPress(object? sender, KeyPressEventArgs e)
         {
             if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
             {

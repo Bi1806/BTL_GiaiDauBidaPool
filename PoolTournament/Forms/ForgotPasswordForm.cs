@@ -30,9 +30,9 @@ namespace PoolTournament.Forms
         private static readonly Dictionary<string, (string Otp, DateTime ExpireTime)> otpStore
             = new Dictionary<string, (string, DateTime)>();
 
-        private System.Windows.Forms.Timer otpTimer;
+        private System.Windows.Forms.Timer otpTimer = null!;
         private int remainingSeconds = 300; // 5 phút
-        private Button btnBack;
+        private Button btnBack = null!;
 
         public ForgotPasswordForm()
         {
@@ -54,7 +54,6 @@ namespace PoolTournament.Forms
                 otpTimer.Stop();
                 otpTimer.Tick -= OtpTimer_Tick;
                 otpTimer.Dispose();
-                otpTimer = null;
             }
             if (this.BackgroundImage != null)
             {
@@ -265,7 +264,7 @@ namespace PoolTournament.Forms
             tlp.Controls.Add(control, 0, rowIndex);
         }
 
-        private void PnlForgotPassword_Paint(object sender, PaintEventArgs e)
+        private void PnlForgotPassword_Paint(object? sender, PaintEventArgs e)
         {
             using (var borderPen = new Pen(BorderFelt, 1))
             {
@@ -463,7 +462,7 @@ namespace PoolTournament.Forms
             otpTimer.Tick += OtpTimer_Tick;
         }
 
-        private void OtpTimer_Tick(object sender, EventArgs e)
+        private void OtpTimer_Tick(object? sender, EventArgs e)
         {
             if (remainingSeconds > 0)
             {
@@ -514,10 +513,16 @@ namespace PoolTournament.Forms
 
             try
             {
-                if (SupabaseClient.Instance == null)
+                var client = SupabaseClient.Instance;
+                if (client == null)
+                {
                     await SupabaseClient.InitializeAsync();
+                    client = SupabaseClient.Instance;
+                }
+                if (client == null)
+                    throw new InvalidOperationException("Không thể khởi tạo kết nối Supabase.");
 
-                var response = await SupabaseClient.Instance
+                var response = await client
                     .From<RegisterUser>()
                     .Where(x => x.Email == email)
                     .Get();
@@ -673,12 +678,18 @@ namespace PoolTournament.Forms
 
             try
             {
-                if (SupabaseClient.Instance == null)
+                var client = SupabaseClient.Instance;
+                if (client == null)
+                {
                     await SupabaseClient.InitializeAsync();
+                    client = SupabaseClient.Instance;
+                }
+                if (client == null)
+                    throw new InvalidOperationException("Không thể khởi tạo kết nối Supabase.");
 
                 string newHashedPassword = HashPassword(newPass);
 
-                await SupabaseClient.Instance
+                await client
                     .From<RegisterUser>()
                     .Where(x => x.Email == email)
                     .Set(x => x.PasswordHash, newHashedPassword)

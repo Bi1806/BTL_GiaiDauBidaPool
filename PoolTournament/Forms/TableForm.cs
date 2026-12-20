@@ -9,6 +9,7 @@ namespace PoolTournament.Forms
     {
         private List<TableOverview> _allOverviews = new();
         private bool _busy;
+        private bool _loadedOnce;
         private bool _suppressFilterEvents;
 
         // Summary labels
@@ -43,7 +44,18 @@ namespace PoolTournament.Forms
 
             BuildUi();
 
-            Load += async (s, e) => await RunAsync(LoadDataAsync);
+            Load += async (s, e) =>
+            {
+                await RunAsync(LoadDataAsync);
+                _loadedOnce = true;
+            };
+
+            // Trang được giữ lại khi chuyển menu -> tải lại để thấy trận vừa được xếp bàn từ trang Bốc thăm
+            VisibleChanged += async (s, e) =>
+            {
+                if (Visible && _loadedOnce) await RunAsync(LoadDataAsync);
+            };
+
             Resize += (s, e) => AdjustCardWidths();
         }
 
@@ -822,10 +834,18 @@ namespace PoolTournament.Forms
             }
 
             using var dlg = new UpdateScoreDialog(overview.Table.TableName, overview.CurrentMatch);
-            if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK)
+            dlg.ShowDialog(this.FindForm() ?? this);
+
+            // Đã ghi tỉ số (kể cả khi chưa kết thúc trận) -> tải lại để thẻ bàn hiện tỉ số mới
+            if (dlg.Changed)
             {
                 await RunAsync(LoadDataAsync);
-                _lblFooter.Text = $"Đã cập nhật tỷ số và trả bàn \"{overview.Table.TableName}\".";
+                _lblFooter.Text = dlg.Finished
+                    ? $"🏆 {dlg.WinnerName} thắng {dlg.FinalScore1}-{dlg.FinalScore2}. Đã cập nhật điểm và trả bàn \"{overview.Table.TableName}\"."
+                    : $"Đã cập nhật tỷ số bàn \"{overview.Table.TableName}\": {dlg.FinalScore1}-{dlg.FinalScore2}.";
+
+                if (TopLevelControl is MainForm main)
+                    _ = main.RefreshDashboardDataAsync();
             }
         }
 

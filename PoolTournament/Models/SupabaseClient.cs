@@ -5,7 +5,7 @@ namespace PoolTournament.Models
 {
     public static class SupabaseClient
     {
-        private static Client _instance;
+        private static Client _instance = null!;
 
         // Điền URL và Anon Key chính xác của bạn
         private static readonly string SupabaseUrl = "https://abpwlufkjwtjwnprjqyz.supabase.co";

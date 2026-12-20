@@ -279,10 +279,12 @@ namespace PoolTournament.Services
             foreach (var m in matchRes.Models)
             {
                 Guid mid = m.Id;
+#pragma warning disable CS8603
                 await Db.From<MatchModel>()
                     .Where(x => x.Id == mid)
                     .Set(x => x.TableId, (Guid?)null)
                     .Update();
+#pragma warning restore CS8603
             }
 
             await Db.From<TournamentTable>()
@@ -328,11 +330,13 @@ namespace PoolTournament.Services
 
                 if (match != null && match.Status != MatchStatus.Completed)
                 {
+#pragma warning disable CS8603
                     await Db.From<MatchModel>()
                         .Where(x => x.Id == matchId)
                         .Set(x => x.TableId, (Guid?)null)
                         .Set(x => x.Status, MatchStatus.Pending)
                         .Update();
+#pragma warning restore CS8603
                 }
             }
 
