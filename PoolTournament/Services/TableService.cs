@@ -112,8 +112,8 @@ namespace PoolTournament.Services
             return new TableSummary(
                 Total: tables.Count,
                 Available: tables.Count(t => t.IsActive && t.Status == TableStatus.Available),
-                InUse: tables.Count(t => t.Status == TableStatus.InUse),
-                Maintenance: tables.Count(t => t.Status == TableStatus.Maintenance),
+                InUse: tables.Count(t => t.IsActive && t.Status == TableStatus.InUse),
+                Maintenance: tables.Count(t => t.IsActive && t.Status == TableStatus.Maintenance),
                 Inactive: tables.Count(t => !t.IsActive));
         }
 
@@ -302,6 +302,10 @@ namespace PoolTournament.Services
             if (table.Status == TableStatus.InUse || table.CurrentMatchId.HasValue)
                 throw new InvalidOperationException(
                     "Bàn đang có trận thi đấu. Hãy hoàn tất hoặc giải phóng bàn trước khi chuyển trạng thái bảo trì.");
+
+            if (!table.IsActive)
+                throw new InvalidOperationException(
+                    "Bàn đang ngừng hoạt động. Hãy kích hoạt lại bàn trước khi đổi trạng thái.");
 
             table.Status = maintenance ? TableStatus.Maintenance : TableStatus.Available;
             table.UpdatedAt = DateTime.UtcNow;
