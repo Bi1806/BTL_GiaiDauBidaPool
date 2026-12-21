@@ -1,5 +1,6 @@
 ﻿using PoolTournament.Models;
 using PoolTournament.Services;
+using PoolTournament.Forms;
 
 namespace PoolTournament
 {
@@ -82,7 +83,6 @@ namespace PoolTournament
         private Panel pnlPlayers = null!;
         private Label lblPlayers = null!;
         private ListBox lstParticipants = null!;
-        private ComboBox cboPlayers = null!;
         private Button btnAddPlayer = null!;
         private Button btnRemovePlayer = null!;
 
@@ -493,7 +493,8 @@ namespace PoolTournament
                 Text = "CƠ THỦ THAM GIA",
                 ForeColor = Gold,
                 Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold, GraphicsUnit.Point),
-                Dock = DockStyle.Top,
+                Location = new Point(14, 10),
+                Width = 200,
                 Height = 26,
                 TextAlign = ContentAlignment.MiddleLeft
             };
@@ -503,8 +504,8 @@ namespace PoolTournament
             {
                 Location = new Point(14, 42),
                 Width = 390,
-                Height = 82,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Height = 120,
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = InputBg,
                 ForeColor = UiPaint.TextMain,
                 BorderStyle = BorderStyle.None,
@@ -512,36 +513,21 @@ namespace PoolTournament
             };
             pnlPlayers.Controls.Add(lstParticipants);
 
-            cboPlayers = new ComboBox
-            {
-                Location = new Point(14, 132),
-                Width = 285,
-                Height = 30,
-                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = InputBg,
-                ForeColor = UiPaint.TextMain,
-                Font = new Font("Segoe UI", 9.5f)
-            };
-            pnlPlayers.Controls.Add(cboPlayers);
-
-            btnAddPlayer = MakeButton(pnlPlayers, "+ THÊM", 310, 132, 95, 30, Gold, Color.Black);
-            btnAddPlayer.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+            btnAddPlayer = MakeButton(pnlPlayers, "+ THÊM CƠ THỦ", 230, 8, 174, 30, Gold, Color.Black);
+            btnAddPlayer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRemovePlayer = MakeButton(pnlPlayers, "XÓA CƠ THỦ ĐÃ CHỌN", 14, 168, 390, 30,
                 Color.FromArgb(180, 62, 62), Color.White);
             btnRemovePlayer.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
 
             pnlPlayers.Resize += (s, e) =>
             {
-                lstParticipants.Width = Math.Max(100, pnlPlayers.ClientSize.Width - 28);
-                lstParticipants.Height = Math.Max(40, pnlPlayers.Height - 150);
-                cboPlayers.Top = pnlPlayers.Height - 82;
-                cboPlayers.Width = Math.Max(100, pnlPlayers.ClientSize.Width - 123);
-                btnAddPlayer.Top = cboPlayers.Top;
-                btnAddPlayer.Left = pnlPlayers.ClientSize.Width - 109;
-                btnRemovePlayer.Top = pnlPlayers.Height - 42;
-                btnRemovePlayer.Width = pnlPlayers.ClientSize.Width - 28;
+                int width = pnlPlayers.ClientSize.Width;
+                lstParticipants.Width = Math.Max(100, width - 28);
+                lstParticipants.Height = Math.Max(40, pnlPlayers.ClientSize.Height - 94);
+                lblPlayers.Width = Math.Max(80, width - btnAddPlayer.Width - 42);
+                btnAddPlayer.Left = width - btnAddPlayer.Width - 14;
+                btnRemovePlayer.Top = pnlPlayers.ClientSize.Height - 42;
+                btnRemovePlayer.Width = Math.Max(100, width - 28);
             };
 
             btnAddPlayer.Click += BtnAddPlayer_Click;
@@ -1083,12 +1069,10 @@ namespace PoolTournament
             var tournament = CurrentTournament;
 
             lstParticipants.Items.Clear();
-            cboPlayers.Items.Clear();
 
             if (tournament == null)
             {
                 lblPlayers.Text = "Chọn một giải đấu để quản lý cơ thủ";
-                cboPlayers.Enabled = false;
                 btnAddPlayer.Enabled = false;
                 btnRemovePlayer.Enabled = false;
                 return;
@@ -1097,15 +1081,9 @@ namespace PoolTournament
             foreach (var p in _registeredPlayers)
                 lstParticipants.Items.Add($"{p.FullName}  -  {p.RankLevel}");
 
-            foreach (var p in _availablePlayers)
-                cboPlayers.Items.Add($"{p.FullName}  -  {p.RankLevel}");
-
-            cboPlayers.SelectedIndex = -1;
-
             lblPlayers.Text = $"Cơ thủ tham gia: {_registeredPlayers.Count}/{tournament.MaxParticipants}";
 
             bool open = IsOpenForRegistration(tournament);
-            cboPlayers.Enabled = open;
             btnAddPlayer.Enabled = open;
             btnRemovePlayer.Enabled = open;
         }
@@ -1125,22 +1103,28 @@ namespace PoolTournament
                 return;
             }
 
-            int index = cboPlayers.SelectedIndex;
-            if (index < 0 || index >= _availablePlayers.Count)
-            {
-                Warn("Vui lòng chọn cơ thủ cần thêm!");
-                return;
-            }
-
-            if (_registeredIds.Count >= tournament.MaxParticipants)
+            int remainingSlots = tournament.MaxParticipants - _registeredIds.Count;
+            if (remainingSlots <= 0)
             {
                 Warn($"Giải đã đủ {tournament.MaxParticipants} cơ thủ. " +
                      "Hãy tăng số cơ thủ tối đa nếu muốn thêm.");
                 return;
             }
 
-            var player = _availablePlayers[index];
+            using var dialog = new AddPlayersDialog(_availablePlayers, remainingSlots);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+            var selectedPlayers = dialog.SelectedPlayers;
+            if (selectedPlayers.Count > remainingSlots)
+            {
+                Warn($"Chỉ còn {remainingSlots} chỗ trống, không thể thêm {selectedPlayers.Count} cơ thủ.");
+                return;
+            }
+
+            if (selectedPlayers.Count == 0) return;
+
             Guid tournamentId = tournament.Id;
+            btnAddPlayer.Enabled = false;
 
             await RunAsync(async () =>
             {
@@ -1151,18 +1135,34 @@ namespace PoolTournament
                     return;
                 }
 
+                var playersToAdd = selectedPlayers
+                    .Where(p => !_registeredIds.Contains(p.Id))
+                    .ToList();
+                if (playersToAdd.Count == 0)
+                {
+                    Warn("Các cơ thủ đã chọn đều đã đăng ký trong giải.");
+                    return;
+                }
+
+                var participants = playersToAdd.Select(p => new TournamentParticipantModel
+                {
+                    TournamentId = tournamentId,
+                    PlayerId = p.Id,
+                    RegisteredAt = DateTime.UtcNow
+                }).ToList();
+
                 await SupabaseClient.Instance
                     .From<TournamentParticipantModel>()
-                    .Insert(new TournamentParticipantModel
-                    {
-                        TournamentId = tournamentId,
-                        PlayerId = player.Id,
-                        RegisteredAt = DateTime.UtcNow
-                    });
+                    .Insert(participants);
 
                 await LoadParticipantsAsync(tournamentId);
                 await RebindGridAsync(false);
+
+                MessageBox.Show($"Đã thêm {participants.Count} cơ thủ", "Thông báo",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+
+            RefreshPlayerSection();
         }
 
         private async void BtnRemovePlayer_Click(object? sender, EventArgs e)
