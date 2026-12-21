@@ -701,7 +701,7 @@ namespace PoolTournament
 
         private void btnBracket_Click(object? sender, EventArgs e) => ShowComingSoon("Bracket", btnBracket);
 
-        private void btnStatistics_Click(object? sender, EventArgs e) => ShowComingSoon("Thống kê", btnStatistics);
+        private void btnStatistics_Click(object? sender, EventArgs e) => ShowFeaturePage<StatisticsForm>(btnStatistics);
 
         private void btnLogout_Click(object sender, EventArgs e)
         {
