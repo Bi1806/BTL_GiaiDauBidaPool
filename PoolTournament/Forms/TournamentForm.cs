@@ -635,7 +635,16 @@ namespace PoolTournament
                 BackColor = InputBg,
                 ForeColor = UiPaint.TextMain,
                 BorderStyle = BorderStyle.None,
-                Font = new Font("Segoe UI", 9.5f)
+                Font = new Font("Segoe UI", 9.5f),
+                // Chọn nhiều cơ thủ: Ctrl + click, Shift + click, hoặc Ctrl + A
+                SelectionMode = SelectionMode.MultiExtended
+            };
+            lstParticipants.KeyDown += (s, e) =>
+            {
+                if (!e.Control || e.KeyCode != Keys.A) return;
+                for (int i = 0; i < lstParticipants.Items.Count; i++)
+                    lstParticipants.SetSelected(i, true);
+                e.SuppressKeyPress = true;
             };
             pnlPlayers.Controls.Add(lstParticipants);
 
@@ -1248,6 +1257,14 @@ namespace PoolTournament
         private static bool IsOpenForRegistration(TournamentModel t) =>
             t.Status != "completed" && t.Status != "cancelled";
 
+        // Cơ thủ bị đình chỉ (suspended) hoặc ngừng hoạt động (inactive) không được thêm vào giải
+        private static bool IsEligiblePlayer(PlayerModel p)
+        {
+            string status = (p.Status ?? "").Trim();
+            return !status.Equals("suspended", StringComparison.OrdinalIgnoreCase)
+                && !status.Equals("inactive", StringComparison.OrdinalIgnoreCase);
+        }
+
         private void RefreshPlayerSection()
         {
             var tournament = CurrentTournament;
@@ -1295,7 +1312,15 @@ namespace PoolTournament
                 return;
             }
 
-            using var dialog = new AddPlayersDialog(_availablePlayers, remainingSlots);
+            var eligiblePlayers = _availablePlayers.Where(IsEligiblePlayer).ToList();
+            if (eligiblePlayers.Count == 0)
+            {
+                Warn("Không còn cơ thủ nào đủ điều kiện để thêm " +
+                     "(cơ thủ suspended hoặc inactive không được tham gia).");
+                return;
+            }
+
+            using var dialog = new AddPlayersDialog(eligiblePlayers, remainingSlots);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
             var selectedPlayers = dialog.SelectedPlayers;
@@ -1328,6 +1353,24 @@ namespace PoolTournament
                     return;
                 }
 
+                // Đọc lại trạng thái mới nhất, vì cơ thủ có thể vừa bị khóa ở màn hình quản lý cơ thủ
+                var latestRes = await SupabaseClient.Instance.From<PlayerModel>().Get();
+                _allPlayers = latestRes.Models;
+                var eligibleIds = _allPlayers.Where(IsEligiblePlayer).Select(p => p.Id).ToHashSet();
+
+                var blocked = playersToAdd.Where(p => !eligibleIds.Contains(p.Id)).ToList();
+                if (blocked.Count > 0)
+                {
+                    Warn("Không thể thêm các cơ thủ đã bị khóa, ngừng hoạt động hoặc đã bị xóa:\n\n" +
+                         string.Join("\n", blocked.Select(p => p.FullName)));
+                    playersToAdd = playersToAdd.Where(p => eligibleIds.Contains(p.Id)).ToList();
+                    if (playersToAdd.Count == 0)
+                    {
+                        await LoadParticipantsAsync(tournamentId);
+                        return;
+                    }
+                }
+
                 var participants = playersToAdd.Select(p => new TournamentParticipantModel
                 {
                     TournamentId = tournamentId,
@@ -1354,17 +1397,23 @@ namespace PoolTournament
             var tournament = CurrentTournament;
             if (tournament == null) return;
 
-            int index = lstParticipants.SelectedIndex;
-            if (index < 0 || index >= _registeredPlayers.Count)
+            var players = lstParticipants.SelectedIndices
+                .Cast<int>()
+                .Where(i => i >= 0 && i < _registeredPlayers.Count)
+                .Select(i => _registeredPlayers[i])
+                .ToList();
+
+            if (players.Count == 0)
             {
                 Warn("Vui lòng chọn cơ thủ cần xóa khỏi giải!");
                 return;
             }
 
-            var player = _registeredPlayers[index];
+            string names = string.Join("\n", players.Take(10).Select(p => "• " + p.FullName));
+            if (players.Count > 10) names += $"\n... và {players.Count - 10} cơ thủ khác";
 
             var confirm = MessageBox.Show(
-                $"Xóa cơ thủ \"{player.FullName}\" khỏi giải \"{tournament.Title}\"?",
+                $"Xóa {players.Count} cơ thủ khỏi giải \"{tournament.Title}\"?\n\n{names}",
                 "Xác nhận",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question
@@ -1373,7 +1422,6 @@ namespace PoolTournament
             if (confirm != DialogResult.Yes) return;
 
             Guid tournamentId = tournament.Id;
-            Guid playerId = player.Id;
 
             await RunAsync(async () =>
             {
@@ -1384,14 +1432,29 @@ namespace PoolTournament
                     return;
                 }
 
-                await SupabaseClient.Instance
-                    .From<TournamentParticipantModel>()
-                    .Where(x => x.TournamentId == tournamentId && x.PlayerId == playerId)
-                    .Delete();
+                try
+                {
+                    foreach (var player in players)
+                    {
+                        Guid playerId = player.Id;
+                        await SupabaseClient.Instance
+                            .From<TournamentParticipantModel>()
+                            .Where(x => x.TournamentId == tournamentId && x.PlayerId == playerId)
+                            .Delete();
+                    }
+                }
+                finally
+                {
+                    // Lỗi giữa chừng vẫn phải tải lại để danh sách khớp với CSDL
+                    await LoadParticipantsAsync(tournamentId);
+                    await RebindGridAsync(false);
+                }
 
-                await LoadParticipantsAsync(tournamentId);
-                await RebindGridAsync(false);
+                MessageBox.Show($"Đã xóa {players.Count} cơ thủ khỏi giải", "Thông báo",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+
+            RefreshPlayerSection();
         }
     }
 }

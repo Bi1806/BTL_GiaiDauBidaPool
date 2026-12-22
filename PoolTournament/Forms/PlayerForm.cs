@@ -37,6 +37,7 @@ namespace PoolTournament
         private bool _suppressSelectionChanged = false;
         private bool _suppressTourSelectionChanged = false;
         private bool _loadedOnce = false;
+        private bool _actionsBusy = false;
 
         private enum BtnIconKind { None, Plus, Edit, Trash, Refresh }
 
@@ -328,6 +329,11 @@ namespace PoolTournament
             EnableDoubleBuffer(dgvTournaments);
             EnableDoubleBuffer(dgvPlayerMatches);
             ApplyModernTheme();
+
+            // Cho phép chọn nhiều cơ thủ để xóa (Ctrl + click, Shift + click, Ctrl + A)
+            dgvPlayers.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            dgvPlayers.MultiSelect = true;
+            dgvPlayers.SelectionChanged += (_, _) => UpdateActionButtons();
 
             // Chặn nhập chữ cái trực tiếp ở ô Số điện thoại
             txtPhone.KeyPress += TxtPhone_KeyPress;
@@ -1340,6 +1346,11 @@ namespace PoolTournament
                 MessageBox.Show("Vui lòng chọn cơ thủ cần cập nhật từ danh sách!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            if (dgvPlayers.SelectedRows.Count > 1)
+            {
+                MessageBox.Show("Đang chọn nhiều cơ thủ. Vui lòng chỉ chọn 1 cơ thủ để cập nhật!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (!ValidateInputs(ignorePlayerId: _selectedPlayerId.Value)) return;
 
             SetActionsEnabled(false);
@@ -1374,15 +1385,25 @@ namespace PoolTournament
 
         private async void BtnDelete_Click(object sender, EventArgs e)
         {
-            if (!_selectedPlayerId.HasValue)
+            // Lấy đúng các dòng đang được tô chọn trên bảng
+            var targets = dgvPlayers.SelectedRows
+                .Cast<DataGridViewRow>()
+                .OrderBy(r => r.Index)
+                .Where(r => r.Cells["Id"].Value is Guid)
+                .Select(r => (Id: (Guid)r.Cells["Id"].Value!, Name: r.Cells["FullName"].Value?.ToString() ?? ""))
+                .ToList();
+
+            if (targets.Count == 0)
             {
                 MessageBox.Show("Vui lòng chọn cơ thủ cần xóa từ danh sách!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            string playerName = txtFullName.Text.Trim();
+            string names = string.Join("\n", targets.Take(10).Select(x => "• " + x.Name));
+            if (targets.Count > 10) names += $"\n... và {targets.Count - 10} cơ thủ khác";
+
             var confirm = MessageBox.Show(
-                $"Bạn có chắc muốn xóa cơ thủ \"{playerName}\" khỏi hệ thống?\nThao tác này không thể hoàn tác.",
+                $"Bạn có chắc muốn xóa {targets.Count} cơ thủ khỏi hệ thống?\n\n{names}\n\nThao tác này không thể hoàn tác.",
                 "Xác nhận xóa",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
@@ -1392,26 +1413,46 @@ namespace PoolTournament
             SetActionsEnabled(false);
             try
             {
-                Guid targetId = _selectedPlayerId.Value;
+                int deleted = 0;
+                var failed = new List<string>();
 
-                await SupabaseClient.Instance
-                    .From<PlayerModel>()
-                    .Where(x => x.Id == targetId)
-                    .Delete();
+                // Xóa từng người để một người bị vướng không làm hỏng cả lượt xóa
+                foreach (var (targetId, name) in targets)
+                {
+                    try
+                    {
+                        await SupabaseClient.Instance
+                            .From<PlayerModel>()
+                            .Where(x => x.Id == targetId)
+                            .Delete();
+                        deleted++;
+                    }
+                    catch (Exception ex)
+                    {
+                        bool inUse = ex.Message.Contains("foreign key", StringComparison.OrdinalIgnoreCase) ||
+                                     ex.Message.Contains("23503", StringComparison.OrdinalIgnoreCase);
+                        failed.Add($"• {name}: {(inUse ? "đang có lịch sử tham gia giải đấu" : ex.Message)}");
+                    }
+                }
 
-                MessageBox.Show("Đã xóa cơ thủ thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                string msg = $"Đã xóa {deleted}/{targets.Count} cơ thủ.";
+                if (failed.Count > 0)
+                {
+                    msg += "\n\nKhông xóa được:\n" + string.Join("\n", failed.Take(10));
+                    if (failed.Count > 10) msg += $"\n... và {failed.Count - 10} cơ thủ khác";
+                    msg += "\n\nVới cơ thủ đã từng tham gia giải, hãy chuyển Trạng thái sang \"inactive\" thay vì xóa.";
+                }
+
+                MessageBox.Show(msg, "Kết quả xóa", MessageBoxButtons.OK,
+                    failed.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+
                 ClearForm();
                 await LoadPlayerDataAsync();
                 NotifyDashboardChanged();
             }
             catch (Exception ex)
             {
-                string msg = ex.Message.Contains("foreign key", StringComparison.OrdinalIgnoreCase) ||
-                             ex.Message.Contains("23503", StringComparison.OrdinalIgnoreCase)
-                    ? "Không thể xóa vì cơ thủ này đang có lịch sử tham gia giải đấu.\nHãy chuyển Trạng thái sang \"inactive\" thay vì xóa."
-                    : $"Lỗi khi xóa cơ thủ: {ex.Message}";
-
-                MessageBox.Show(msg, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show($"Lỗi khi xóa cơ thủ: {ex.Message}", "Lỗi Supabase", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -1478,10 +1519,20 @@ namespace PoolTournament
 
         private void SetActionsEnabled(bool enabled)
         {
-            btnAdd.Enabled = enabled;
-            btnUpdate.Enabled = enabled;
-            btnDelete.Enabled = enabled;
-            btnClear.Enabled = enabled;
+            _actionsBusy = !enabled;
+            UpdateActionButtons();
+        }
+
+        // Chọn nhiều cơ thủ: chỉ nút Xóa còn sáng, các nút khác bị vô hiệu hóa
+        private void UpdateActionButtons()
+        {
+            bool multi = dgvPlayers.SelectedRows.Count > 1;
+
+            btnDelete.Enabled = !_actionsBusy;
+            btnAdd.Enabled = !_actionsBusy && !multi;
+            btnUpdate.Enabled = !_actionsBusy && !multi;
+            btnClear.Enabled = !_actionsBusy && !multi;
+            btnChooseAvatar.Enabled = !_actionsBusy && !multi;
         }
 
         private void BtnClear_Click(object sender, EventArgs e) => ClearForm();
