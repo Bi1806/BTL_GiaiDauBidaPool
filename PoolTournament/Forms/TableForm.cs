@@ -56,7 +56,7 @@ namespace PoolTournament.Forms
                 if (Visible && _loadedOnce) await RunAsync(LoadDataAsync);
             };
 
-            Resize += (s, e) => AdjustCardWidths();
+            _flpCards.SizeChanged += (s, e) => AdjustCardWidths();
         }
 
         // ==========================================
@@ -356,9 +356,11 @@ namespace PoolTournament.Forms
             searchWrap.Controls.Add(_txtSearch);
             bar.Controls.Add(searchWrap);
 
-            int x = 300;
-            bar.Controls.Add(MakeFilterLabel("Trạng thái:", x, 18));
-            _cboStatus = MakeFilterCombo(x + 80, 13, 148);
+            int x = 296;
+            var lblStatus = MakeFilterLabel("Trạng thái:", x, 18);
+            bar.Controls.Add(lblStatus);
+            x += lblStatus.PreferredWidth + 6;
+            _cboStatus = MakeFilterCombo(x, 13, 142);
             _cboStatus.Items.AddRange(new object[]
             {
                 new FilterItem("", "Tất cả"),
@@ -370,18 +372,24 @@ namespace PoolTournament.Forms
             _cboStatus.SelectedIndex = 0;
             _cboStatus.SelectedIndexChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             bar.Controls.Add(_cboStatus);
+            _cboStatus.BringToFront();
 
-            x += 244;
-            bar.Controls.Add(MakeFilterLabel("Loại bàn:", x, 18));
-            _cboType = MakeFilterCombo(x + 68, 13, 148);
+            x += _cboStatus.Width + 14;
+            var lblType = MakeFilterLabel("Loại bàn:", x, 18);
+            bar.Controls.Add(lblType);
+            x += lblType.PreferredWidth + 6;
+            _cboType = MakeFilterCombo(x, 13, 142);
             _cboType.Items.Add("Tất cả");
             _cboType.SelectedIndex = 0;
             _cboType.SelectedIndexChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             bar.Controls.Add(_cboType);
+            _cboType.BringToFront();
 
-            x += 232;
-            bar.Controls.Add(MakeFilterLabel("Sắp xếp:", x, 18));
-            _cboSort = MakeFilterCombo(x + 66, 13, 140);
+            x += _cboType.Width + 14;
+            var lblSort = MakeFilterLabel("Sắp xếp:", x, 18);
+            bar.Controls.Add(lblSort);
+            x += lblSort.PreferredWidth + 6;
+            _cboSort = MakeFilterCombo(x, 13, 136);
             _cboSort.Items.AddRange(new object[]
             {
                 new FilterItem("order", "Thứ tự bàn"),
@@ -391,6 +399,7 @@ namespace PoolTournament.Forms
             _cboSort.SelectedIndex = 0;
             _cboSort.SelectedIndexChanged += (s, e) => { if (!_suppressFilterEvents) RenderCards(); };
             bar.Controls.Add(_cboSort);
+            _cboSort.BringToFront();
 
             return bar;
         }
@@ -593,12 +602,19 @@ namespace PoolTournament.Forms
 
         private void AdjustCardWidths()
         {
-            if (_flpCards == null || _flpCards.Controls.Count == 0) return;
+            if (_flpCards == null || _flpCards.Controls.Count == 0 || _flpCards.ClientSize.Width <= 0) return;
             int cardW = ComputeCardWidth();
             _flpCards.SuspendLayout();
             foreach (Control c in _flpCards.Controls)
-                c.Width = cardW;
+            {
+                if (c.Width != cardW)
+                {
+                    c.Width = cardW;
+                }
+                c.Invalidate();
+            }
             _flpCards.ResumeLayout(true);
+            _flpCards.PerformLayout();
         }
 
         private Control BuildTableCard(TableOverview overview, int width)
@@ -701,6 +717,7 @@ namespace PoolTournament.Forms
                 Font = new Font("Segoe UI", 11f, FontStyle.Bold),
                 Location = new Point(30, 10),
                 Size = new Size(width - 150, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 AutoEllipsis = true
             };
             card.Controls.Add(lblName);
@@ -716,6 +733,7 @@ namespace PoolTournament.Forms
                 Font = new Font("Segoe UI", 9f),
                 Location = new Point(12, 150),
                 Size = new Size(width - 24, 20),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 TextAlign = ContentAlignment.MiddleCenter,
                 AutoEllipsis = true
             };
@@ -730,6 +748,7 @@ namespace PoolTournament.Forms
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 Location = new Point(12, 174),
                 Size = new Size(width - 24, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 TextAlign = ContentAlignment.MiddleCenter,
                 AutoEllipsis = true
             };
@@ -743,6 +762,7 @@ namespace PoolTournament.Forms
             {
                 var btnDetail = PoolTableTheme.MakeBtn("👁 Chi tiết", innerW, 32, UiPaint.CardBorder, UiPaint.TextMain);
                 btnDetail.Location = new Point(12, btnY);
+                btnDetail.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
                 card.Controls.Add(btnDetail);
             }
@@ -750,6 +770,7 @@ namespace PoolTournament.Forms
             {
                 var btnMaint = PoolTableTheme.MakeBtn("🔧 Cập nhật / Mở bàn", innerW, 32, Color.FromArgb(52, 42, 24), UiPaint.Gold);
                 btnMaint.Location = new Point(12, btnY);
+                btnMaint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 btnMaint.Click += async (s, e) => await OpenDetailDialogAsync(overview);
                 card.Controls.Add(btnMaint);
             }
@@ -766,6 +787,16 @@ namespace PoolTournament.Forms
                 btnDetail.Location = new Point(12 + wLeft + 8, btnY);
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
 
+                card.SizeChanged += (s, e) =>
+                {
+                    int iw = card.Width - 24;
+                    int wl = (iw - 8) * 58 / 100;
+                    int wr = iw - 8 - wl;
+                    btnScore.Width = wl;
+                    btnDetail.Left = 12 + wl + 8;
+                    btnDetail.Width = wr;
+                };
+
                 card.Controls.Add(btnScore);
                 card.Controls.Add(btnDetail);
             }
@@ -781,6 +812,16 @@ namespace PoolTournament.Forms
                 var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, UiPaint.CardBorder, UiPaint.TextMain);
                 btnDetail.Location = new Point(12 + wLeft + 8, btnY);
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
+
+                card.SizeChanged += (s, e) =>
+                {
+                    int iw = card.Width - 24;
+                    int wl = (iw - 8) * 58 / 100;
+                    int wr = iw - 8 - wl;
+                    btnAssign.Width = wl;
+                    btnDetail.Left = 12 + wl + 8;
+                    btnDetail.Width = wr;
+                };
 
                 card.Controls.Add(btnAssign);
                 card.Controls.Add(btnDetail);
@@ -1129,7 +1170,11 @@ namespace PoolTournament.Forms
 
         private sealed class BufferedPanel : Panel
         {
-            public BufferedPanel() => DoubleBuffered = true;
+            public BufferedPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
         }
     }
 }
