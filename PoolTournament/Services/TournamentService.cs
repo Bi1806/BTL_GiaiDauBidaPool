@@ -241,7 +241,7 @@ namespace PoolTournament.Services
             }
 
             await Db.From<MatchModel>().Insert(matches);
-            await SetTournamentStatusAsync(tournamentId, TournamentStatus.Ongoing);
+            await SetTournamentStatusAsync(tournamentId, StatusFromDates(tournament)); // theo ngày, không ép Đang diễn ra
         }
 
         // ---------- NHÁNH LOẠI TRỰC TIẾP ----------
@@ -266,7 +266,7 @@ namespace PoolTournament.Services
 
             var matches = BuildKnockout(tournamentId, players);
             await Db.From<MatchModel>().Insert(matches);
-            await SetTournamentStatusAsync(tournamentId, TournamentStatus.Ongoing);
+            await SetTournamentStatusAsync(tournamentId, StatusFromDates(tournament)); // theo ngày, không ép Đang diễn ra
         }
 
         /// <summary>
@@ -1391,6 +1391,46 @@ namespace PoolTournament.Services
             }
 
             return new AutoScheduleResult(scheduled, candidates.Count - scheduled, conflicts);
+        }
+
+        // ---------- TỰ CẬP NHẬT TRẠNG THÁI THEO NGÀY ----------
+
+        /// <summary>
+        /// Trạng thái theo ngày cho giải chưa kết thúc/chưa hủy:
+        /// qua ngày kết thúc -> completed; đến/qua ngày bắt đầu -> ongoing; còn lại -> draft.
+        /// </summary>
+        public static string StatusFromDates(TournamentModel t)
+        {
+            DateTime today = DateTime.Today;
+            if (t.EndDate.Date < today) return TournamentStatus.Completed;
+            if (t.StartDate.Date <= today) return TournamentStatus.Ongoing;
+            return TournamentStatus.Draft;
+        }
+
+        /// <summary>
+        /// Đồng bộ trạng thái các giải "Sắp diễn ra"/"Đang diễn ra" theo ngày (hai chiều):
+        /// chưa đến ngày bắt đầu -> Sắp diễn ra; đang trong khoảng ngày -> Đang diễn ra;
+        /// qua ngày kết thúc -> Đã kết thúc. Giải đã kết thúc hoặc đã hủy không bị đổi.
+        /// Trả về số giải được cập nhật.
+        /// </summary>
+        public static async Task<int> SyncStatusByDateAsync()
+        {
+            var res = await Db.From<TournamentModel>().Get();
+            int changed = 0;
+
+            foreach (var t in res.Models)
+            {
+                if (t.Status != TournamentStatus.Draft && t.Status != TournamentStatus.Ongoing)
+                    continue;
+
+                string target = StatusFromDates(t);
+                if (target == t.Status) continue;
+
+                await SetTournamentStatusAsync(t.Id, target);
+                changed++;
+            }
+
+            return changed;
         }
 
         // ---------- HELPER ----------

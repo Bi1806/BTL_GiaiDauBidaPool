@@ -890,9 +890,18 @@ namespace PoolTournament
             bool open = _tournament.Status != TournamentStatus.Completed
                      && _tournament.Status != TournamentStatus.Cancelled;
 
+            string gameType = _tournament.GameType switch
+            {
+                "8-ball" => "Bi-a lỗ 8 bi",
+                "10-ball" => "Bi-a lỗ 10 bi",
+                "carom" => "Carom 3 băng",
+                "libre" => "Libre",
+                _ => "Bi-a lỗ 9 bi"
+            };
+            string venue = string.IsNullOrWhiteSpace(_tournament.Venue) ? "" : $"      ·      Địa điểm: {_tournament.Venue}";
             _lblDrawInfo.Text =
                 $"Cơ thủ đã đăng ký: {_participantCount}/{_tournament.MaxParticipants}      ·      " +
-                $"Trạng thái: {StatusText(_tournament.Status)}";
+                $"Trạng thái: {StatusText(_tournament.Status)}      ·      Loại bi: {gameType}{venue}";
 
             _lblGroupCount.Visible = !hasDraw;
             _nudGroups.Visible = !hasDraw;

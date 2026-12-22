@@ -30,6 +30,29 @@ namespace PoolTournament
             public override string ToString() => Text;
         }
 
+        private sealed class GameTypeItem
+        {
+            public string Value { get; }
+            public string Text { get; }
+
+            public GameTypeItem(string value, string text)
+            {
+                Value = value;
+                Text = text;
+            }
+
+            public override string ToString() => Text;
+        }
+
+        private static readonly GameTypeItem[] GameTypes =
+        {
+            new("8-ball", "Bi-a lỗ 8 bi"),
+            new("9-ball", "Bi-a lỗ 9 bi"),
+            new("10-ball", "Bi-a lỗ 10 bi"),
+            new("carom", "Carom 3 băng"),
+            new("libre", "Libre")
+        };
+
         private static readonly StatusItem[] Statuses =
         {
             new("draft", "⏳ Sắp diễn ra"),
@@ -59,17 +82,18 @@ namespace PoolTournament
         // ==========================================
         private TextBox txtSearch = null!;
         private ComboBox cboFilter = null!;
+        private ComboBox cboGameFilter = null!;
         private Button btnRefresh = null!;
         private Button btnOpen = null!;
         private DataGridView dgvTournaments = null!;
 
         private Panel pnlDetail = null!;
         private TextBox txtTitle = null!;
-        private TextBox txtDescription = null!;
+        private ComboBox cboGameType = null!;
+        private TextBox txtVenue = null!;
         private DateTimePicker dtpStart = null!;
         private DateTimePicker dtpEnd = null!;
         private NumericUpDown nudMax = null!;
-        private ComboBox cboStatus = null!;
         private Button btnAdd = null!;
         private Button btnUpdate = null!;
         private Button btnDelete = null!;
@@ -122,7 +146,7 @@ namespace PoolTournament
                 Padding = new Padding(24, 18, 24, 18),
                 Margin = new Padding(0)
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
@@ -154,9 +178,9 @@ namespace PoolTournament
             {
                 Text = "Tạo, cập nhật và theo dõi các giải đấu bida",
                 ForeColor = Muted,
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point),
                 AutoSize = true,
-                Location = new Point(3, 34)
+                Location = new Point(3, 38)
             };
             panel.Controls.Add(title);
             panel.Controls.Add(subtitle);
@@ -288,6 +312,24 @@ namespace PoolTournament
             cboFilter.SelectedIndexChanged += async (s, e) => await RebindGridAsync(false);
             left.Controls.Add(cboFilter);
 
+            // Bộ lọc theo loại bi (8/9/10 bi, carom, libre), đặt cạnh bộ lọc trạng thái
+            cboGameFilter = new ComboBox
+            {
+                Location = new Point(467, 12),
+                Width = 175,
+                Height = 32,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = InputBg,
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+            cboGameFilter.Items.Add(new GameTypeItem("", "Tất cả loại bi"));
+            cboGameFilter.Items.AddRange(GameTypes.Cast<object>().ToArray());
+            cboGameFilter.SelectedIndex = 0;
+            cboGameFilter.SelectedIndexChanged += async (s, e) => await RebindGridAsync(false);
+            left.Controls.Add(cboGameFilter);
+
             dgvTournaments = new DataGridView
             {
                 Location = new Point(12, 58),
@@ -333,8 +375,8 @@ namespace PoolTournament
                 BackColor = DarkBg,
                 Margin = new Padding(0)
             };
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
 
             BuildDetailPanel();
             BuildPlayersPanel();
@@ -353,111 +395,195 @@ namespace PoolTournament
                 Dock = DockStyle.Fill,
                 BackColor = PanelBg,
                 Margin = new Padding(0, 0, 0, 8),
-                Padding = new Padding(14, 12, 14, 10)
+                Padding = new Padding(14, 8, 14, 8)
             };
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                BackColor = PanelBg,
+                Margin = new Padding(0)
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
             var title = new Label
             {
                 Text = "THÔNG TIN GIẢI ĐẤU",
                 ForeColor = Gold,
                 Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold, GraphicsUnit.Point),
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+
+            var fieldsPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = PanelBg,
+                AutoScroll = true,
+                Margin = new Padding(0)
+            };
+
+            // Lưới 3 cột, Dock = Top để chiều rộng luôn bằng panel.
+            // Chỉ giữ các trường hiển thị trong bảng danh sách giải đấu.
+            var fields = new TableLayoutPanel
+            {
+                ColumnCount = 3,
+                RowCount = 3,
                 Dock = DockStyle.Top,
-                Height = 28
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = PanelBg,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
-            pnlDetail.Controls.Add(title);
+            for (int i = 0; i < 3; i++)
+                fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+            for (int i = 0; i < fields.RowCount; i++)
+                fields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            AddLabel(pnlDetail, "Tên giải *", 0, 34);
-            txtTitle = AddTextBox(pnlDetail, 0, 56, 390);
+            // Hàng 0: Tên giải | Loại bi
+            txtTitle = CreateDetailTextBox();
             txtTitle.MaxLength = 150;
-            txtTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            AddDetailField(fields, CreateDetailField("Tên giải *", txtTitle), 0, 0, 2);
 
-            AddLabel(pnlDetail, "Mô tả", 0, 88);
-            txtDescription = AddTextBox(pnlDetail, 0, 110, 390);
-            txtDescription.Multiline = true;
-            txtDescription.Height = 48;
-            txtDescription.ScrollBars = ScrollBars.Vertical;
-            txtDescription.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            AddLabel(pnlDetail, "Ngày bắt đầu", 0, 164);
-            dtpStart = new DateTimePicker
+            cboGameType = new ComboBox
             {
-                Location = new Point(0, 186),
-                Width = 175,
-                Format = DateTimePickerFormat.Short,
-                CalendarMonthBackground = InputBg,
-                Font = new Font("Segoe UI", 9.5f)
-            };
-            pnlDetail.Controls.Add(dtpStart);
-
-            AddLabel(pnlDetail, "Ngày kết thúc", 190, 164);
-            dtpEnd = new DateTimePicker
-            {
-                Location = new Point(190, 186),
-                Width = 175,
-                Format = DateTimePickerFormat.Short,
-                CalendarMonthBackground = InputBg,
-                Font = new Font("Segoe UI", 9.5f)
-            };
-            dtpEnd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            pnlDetail.Controls.Add(dtpEnd);
-
-            AddLabel(pnlDetail, "Số cơ thủ tối đa", 0, 220);
-            nudMax = new NumericUpDown
-            {
-                Location = new Point(0, 242),
-                Width = 175,
-                Minimum = 2,
-                Maximum = 128,
-                Value = 16,
-                BackColor = InputBg,
-                ForeColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 9.5f)
-            };
-            pnlDetail.Controls.Add(nudMax);
-
-            AddLabel(pnlDetail, "Trạng thái", 190, 220);
-            cboStatus = new ComboBox
-            {
-                Location = new Point(190, 242),
-                Width = 175,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = InputBg,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5f)
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 10f),
+                Height = 36
             };
-            cboStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            cboStatus.Items.AddRange(Statuses.Cast<object>().ToArray());
-            cboStatus.SelectedIndex = 0;
-            pnlDetail.Controls.Add(cboStatus);
+            cboGameType.Items.AddRange(GameTypes.Cast<object>().ToArray());
+            cboGameType.SelectedItem = GameTypes.First(g => g.Value == "9-ball");
+            AddDetailField(fields, CreateDetailField("Loại bi", cboGameType), 0, 2);
 
-            pnlDetail.Resize += (s, e) =>
+            // Hàng 1: Địa điểm (gộp tên CLB và địa chỉ vào một ô)
+            txtVenue = CreateDetailTextBox();
+            AddDetailField(fields, CreateDetailField("Địa điểm", txtVenue), 1, 0, 3);
+
+            // Hàng 2: Ngày bắt đầu | Ngày kết thúc | Số cơ thủ tối đa (trạng thái tự cập nhật theo ngày, không nhập tay)
+            dtpStart = CreateDetailDatePicker();
+            dtpEnd = CreateDetailDatePicker();
+            nudMax = CreateDetailNumber(2, 128, 16, false);
+            AddDetailField(fields, CreateDetailField("Ngày bắt đầu", dtpStart), 2, 0);
+            AddDetailField(fields, CreateDetailField("Ngày kết thúc", dtpEnd), 2, 1);
+            AddDetailField(fields, CreateDetailField("Số cơ thủ tối đa", nudMax), 2, 2);
+
+            fieldsPanel.Controls.Add(fields);
+
+            var buttons = new TableLayoutPanel
             {
-                int w = pnlDetail.ClientSize.Width - 28;
-                dtpEnd.Left = Math.Max(190, w - dtpEnd.Width);
-                cboStatus.Left = Math.Max(190, w - cboStatus.Width);
-                txtTitle.Width = w;
-                txtDescription.Width = w;
-
-                int buttonY = pnlDetail.Height - 48;
-                int gap = 8;
-                int buttonW = Math.Max(72, (w - gap * 3) / 4);
-                btnAdd = EnsureButton(btnAdd, pnlDetail, "THÊM", 0, buttonY, buttonW, 34, Gold, Color.Black); btnAdd.Left = 0;
-                btnUpdate = EnsureButton(btnUpdate, pnlDetail, "SỬA", buttonW + gap, buttonY, buttonW, 34, UiPaint.Accent, Color.White); btnUpdate.Left = buttonW + gap;
-                btnDelete = EnsureButton(btnDelete, pnlDetail, "XÓA", (buttonW + gap) * 2, buttonY, buttonW, 34, Color.FromArgb(180, 62, 62), Color.White); btnDelete.Left = (buttonW + gap) * 2;
-                btnClear = EnsureButton(btnClear, pnlDetail, "LÀM MỚI", (buttonW + gap) * 3, buttonY, buttonW, 34, InputBg, Gold); btnClear.Left = (buttonW + gap) * 3;
+                Dock = DockStyle.Fill,
+                ColumnCount = 4,
+                RowCount = 1,
+                BackColor = PanelBg,
+                Margin = new Padding(-3, 4, -3, 0)
             };
+            for (int i = 0; i < 4; i++)
+                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
 
-            btnAdd = MakeButton(pnlDetail, "THÊM", 0, 280, 80, 34, Gold, Color.Black);
-            btnUpdate = MakeButton(pnlDetail, "SỬA", 88, 280, 80, 34, UiPaint.Accent, Color.White);
-            btnDelete = MakeButton(pnlDetail, "XÓA", 176, 280, 80, 34, Color.FromArgb(180, 62, 62), Color.White);
-            btnClear = MakeButton(pnlDetail, "LÀM MỚI", 264, 280, 90, 34, InputBg, Gold);
+            btnAdd = MakeButton(buttons, "THÊM", 0, 0, 80, 40, Gold, Color.Black);
+            btnUpdate = MakeButton(buttons, "SỬA", 0, 0, 80, 40, UiPaint.Accent, Color.White);
+            btnDelete = MakeButton(buttons, "XÓA", 0, 0, 80, 40, Color.FromArgb(180, 62, 62), Color.White);
+            btnClear = MakeButton(buttons, "LÀM MỚI", 0, 0, 90, 40, InputBg, Gold);
+            foreach (Button button in new[] { btnAdd, btnUpdate, btnDelete, btnClear })
+            {
+                button.Dock = DockStyle.Fill;
+                button.Margin = new Padding(3, 0, 3, 0);
+            }
+
+            layout.Controls.Add(title, 0, 0);
+            layout.Controls.Add(fieldsPanel, 0, 1);
+            layout.Controls.Add(buttons, 0, 2);
+            pnlDetail.Controls.Add(layout);
 
             btnAdd.Click += BtnAdd_Click;
             btnUpdate.Click += BtnUpdate_Click;
             btnDelete.Click += BtnDelete_Click;
             btnClear.Click += BtnClear_Click;
+        }
+
+        private static void AddDetailField(TableLayoutPanel layout, Control field, int row, int column = 0, int columnSpan = 1)
+        {
+            field.Dock = DockStyle.Fill;
+            layout.Controls.Add(field, column, row);
+            if (columnSpan > 1)
+                layout.SetColumnSpan(field, columnSpan);
+        }
+
+        private static Panel CreateDetailField(string caption, Control input)
+        {
+            var field = new Panel
+            {
+                Height = input is TextBox { Multiline: true } ? 106 : 72,
+                Margin = new Padding(0, 0, 8, 8),
+                BackColor = PanelBg
+            };
+            var label = new Label
+            {
+                Text = caption,
+                Dock = DockStyle.Top,
+                Height = 24,
+                ForeColor = Gold,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            input.Dock = DockStyle.Top;
+            input.Margin = new Padding(0);
+            field.Controls.Add(input);
+            field.Controls.Add(label);
+            return field;
+        }
+
+        private static TextBox CreateDetailTextBox(bool multiline = false, int height = 36)
+        {
+            return new TextBox
+            {
+                Multiline = multiline,
+                Height = height,
+                ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None,
+                AcceptsReturn = multiline,
+                WordWrap = true,
+                BackColor = InputBg,
+                ForeColor = UiPaint.TextMain,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point),
+                AutoSize = false
+            };
+        }
+
+        private static DateTimePicker CreateDetailDatePicker()
+        {
+            return new DateTimePicker
+            {
+                Format = DateTimePickerFormat.Short,
+                CalendarMonthBackground = InputBg,
+                Font = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point),
+                Height = 36
+            };
+        }
+
+        private static NumericUpDown CreateDetailNumber(decimal minimum, decimal maximum, decimal value, bool thousandsSeparator)
+        {
+            return new NumericUpDown
+            {
+                Minimum = minimum,
+                Maximum = maximum,
+                Value = value,
+                ThousandsSeparator = thousandsSeparator,
+                DecimalPlaces = 0,
+                BackColor = InputBg,
+                ForeColor = UiPaint.TextMain,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point),
+                Height = 36
+            };
         }
 
         private static Button EnsureButton(Button? button, Control parent, string text, int x, int y, int w, int h, Color back, Color fore)
@@ -509,7 +635,16 @@ namespace PoolTournament
                 BackColor = InputBg,
                 ForeColor = UiPaint.TextMain,
                 BorderStyle = BorderStyle.None,
-                Font = new Font("Segoe UI", 9.5f)
+                Font = new Font("Segoe UI", 9.5f),
+                // Chọn nhiều cơ thủ: Ctrl + click, Shift + click, hoặc Ctrl + A
+                SelectionMode = SelectionMode.MultiExtended
+            };
+            lstParticipants.KeyDown += (s, e) =>
+            {
+                if (!e.Control || e.KeyCode != Keys.A) return;
+                for (int i = 0; i < lstParticipants.Items.Count; i++)
+                    lstParticipants.SetSelected(i, true);
+                e.SuppressKeyPress = true;
             };
             pnlPlayers.Controls.Add(lstParticipants);
 
@@ -636,6 +771,10 @@ namespace PoolTournament
         {
             var client = SupabaseClient.Instance;
 
+            // Tự chuyển "Sắp diễn ra" -> "Đang diễn ra" khi đến ngày bắt đầu (lỗi mạng thì bỏ qua, vẫn tải danh sách)
+            try { await TournamentService.SyncStatusByDateAsync(); }
+            catch { /* không chặn việc hiển thị danh sách */ }
+
             var tournamentRes = await client.From<TournamentModel>().Get();
             _tournaments = tournamentRes.Models;
 
@@ -687,17 +826,21 @@ namespace PoolTournament
 
             string keyword = txtSearch.Text.Trim();
             string statusFilter = (cboFilter.SelectedItem as StatusItem)?.Value ?? "";
+            string gameFilter = (cboGameFilter.SelectedItem as GameTypeItem)?.Value ?? "";
 
             var rows = _tournaments
                 .Where(t => keyword.Length == 0 ||
                             (t.Title ?? "").Contains(keyword, StringComparison.OrdinalIgnoreCase))
                 .Where(t => statusFilter.Length == 0 || t.Status == statusFilter)
+                .Where(t => gameFilter.Length == 0 || t.GameType == gameFilter)
                 .OrderByDescending(t => t.Status == "ongoing")
                 .ThenByDescending(t => t.StartDate)
                 .Select(t => new
                 {
                     t.Id,
                     Title = t.Title,
+                    GameTypeText = GetGameTypeText(t.GameType),
+                    Venue = t.Venue ?? "",
                     StartDate = t.StartDate.ToString("dd/MM/yyyy"),
                     EndDate = t.EndDate.ToString("dd/MM/yyyy"),
                     Registered = $"{(_participantCounts.TryGetValue(t.Id, out var c) ? c : 0)}/{t.MaxParticipants}",
@@ -712,11 +855,13 @@ namespace PoolTournament
 
                 var idColumn = dgvTournaments.Columns["Id"];
                 if (idColumn != null) idColumn.Visible = false;
-                SetHeader("Title", "Tên giải", 200);
-                SetHeader("StartDate", "Bắt đầu", 90);
-                SetHeader("EndDate", "Kết thúc", 90);
-                SetHeader("Registered", "Cơ thủ", 70);
-                SetHeader("StatusText", "Trạng thái", 120);
+                SetHeader("Title", "Tên giải", 155);
+                SetHeader("GameTypeText", "Loại bi", 90);
+                SetHeader("Venue", "Địa điểm", 105);
+                SetHeader("StartDate", "Bắt đầu", 82);
+                SetHeader("EndDate", "Kết thúc", 82);
+                SetHeader("Registered", "Cơ thủ", 65);
+                SetHeader("StatusText", "Trạng thái", 105);
                 dgvTournaments.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
 
                 // Chọn lại dòng đang chọn (nếu còn trong danh sách)
@@ -764,6 +909,12 @@ namespace PoolTournament
         {
             var item = Statuses.FirstOrDefault(s => s.Value == status);
             return item?.Text ?? (status ?? "");
+        }
+
+        private static string GetGameTypeText(string? gameType)
+        {
+            var item = GameTypes.FirstOrDefault(g => g.Value == gameType);
+            return item?.Text ?? GameTypes.First(g => g.Value == "9-ball").Text;
         }
 
         // ==========================================
@@ -821,13 +972,13 @@ namespace PoolTournament
         private void FillForm(TournamentModel t)
         {
             txtTitle.Text = t.Title ?? "";
-            txtDescription.Text = t.Description ?? "";
+            cboGameType.SelectedItem = GameTypes.FirstOrDefault(g => g.Value == (t.GameType ?? "9-ball"))
+                ?? GameTypes.First(g => g.Value == "9-ball");
+            txtVenue.Text = t.Venue ?? "";
             dtpStart.Value = ClampDate(t.StartDate);
             dtpEnd.Value = ClampDate(t.EndDate);
             nudMax.Value = Math.Min(Math.Max(t.MaxParticipants, (int)nudMax.Minimum), (int)nudMax.Maximum);
 
-            int index = Array.FindIndex(Statuses, s => s.Value == t.Status);
-            cboStatus.SelectedIndex = index >= 0 ? index : 0;
         }
 
         private static DateTime ClampDate(DateTime d)
@@ -846,11 +997,11 @@ namespace PoolTournament
             _availablePlayers = new List<PlayerModel>();
 
             txtTitle.Clear();
-            txtDescription.Clear();
+            cboGameType.SelectedItem = GameTypes.First(g => g.Value == "9-ball");
+            txtVenue.Clear();
             dtpStart.Value = DateTime.Today;
             dtpEnd.Value = DateTime.Today;
             nudMax.Value = 16;
-            cboStatus.SelectedIndex = 0;
 
             RefreshPlayerSection();
         }
@@ -911,6 +1062,14 @@ namespace PoolTournament
             MessageBox.Show(message, "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
+        // Cột start_date/end_date là kiểu date (không có múi giờ). Đánh dấu Kind = Utc để thư viện
+        // serialize đúng ngày đã chọn, không bị quy đổi múi giờ làm lệch sang ngày hôm trước.
+        private static DateTime DateForDb(DateTime value) =>
+            DateTime.SpecifyKind(value.Date, DateTimeKind.Utc);
+
+        private static string? OptionalText(string value) =>
+            string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
         // ==========================================
         // THÊM / SỬA / XÓA GIẢI ĐẤU
         // ==========================================
@@ -923,11 +1082,12 @@ namespace PoolTournament
                 var newTournament = new TournamentModel
                 {
                     Title = txtTitle.Text.Trim(),
-                    Description = txtDescription.Text.Trim(),
-                    StartDate = dtpStart.Value.Date,
-                    EndDate = dtpEnd.Value.Date,
+                    GameType = (cboGameType.SelectedItem as GameTypeItem)?.Value ?? "9-ball",
+                    Venue = OptionalText(txtVenue.Text),
+                    StartDate = DateForDb(dtpStart.Value),
+                    EndDate = DateForDb(dtpEnd.Value),
                     MaxParticipants = (int)nudMax.Value,
-                    Status = (cboStatus.SelectedItem as StatusItem)?.Value ?? "draft",
+                    Status = TournamentStatus.Draft, // trạng thái tự cập nhật theo ngày khi tải danh sách
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -958,23 +1118,56 @@ namespace PoolTournament
 
             await RunAsync(async () =>
             {
-                string title = txtTitle.Text.Trim();
-                string description = txtDescription.Text.Trim();
-                DateTime start = dtpStart.Value.Date;
-                DateTime end = dtpEnd.Value.Date;
-                int max = (int)nudMax.Value;
-                string status = (cboStatus.SelectedItem as StatusItem)?.Value ?? "draft";
+                // Đọc bản ghi hiện tại rồi cập nhật cả model (Update(model)) thay vì
+                // chuỗi .Set(...): .Set với giá trị null của cột chuỗi gây lỗi
+                // "Expected Value to be of Type: String" khi người dùng để trống ô tùy chọn.
+                var existing = await SupabaseClient.Instance
+                    .From<TournamentModel>()
+                    .Where(x => x.Id == id)
+                    .Single();
+
+                if (existing == null)
+                {
+                    Warn("Không tìm thấy giải đấu này (có thể đã bị xóa). Hãy bấm TẢI LẠI.");
+                    return;
+                }
+
+                bool datesChanged = dtpStart.Value.Date != existing.StartDate.Date
+                    || dtpEnd.Value.Date != existing.EndDate.Date;
+
+                existing.Title = txtTitle.Text.Trim();
+                existing.GameType = (cboGameType.SelectedItem as GameTypeItem)?.Value ?? "9-ball";
+                existing.Venue = OptionalText(txtVenue.Text);
+                existing.StartDate = DateForDb(dtpStart.Value);
+                existing.EndDate = DateForDb(dtpEnd.Value);
+                existing.MaxParticipants = (int)nudMax.Value;
+                // Đổi ngày: giải đã kết thúc được mở lại để trạng thái bám theo ngày mới
+                // (ngay sau đó SyncStatusByDateAsync sẽ đặt lại cho đúng). Giải đã hủy giữ nguyên.
+                if (datesChanged && existing.Status == TournamentStatus.Completed)
+                    existing.Status = TournamentStatus.Draft;
+
+                DateTime wantStart = dtpStart.Value.Date;
+                DateTime wantEnd = dtpEnd.Value.Date;
 
                 await SupabaseClient.Instance
                     .From<TournamentModel>()
+                    .Update(existing);
+
+                // Đọc lại để chắc chắn CSDL đã lưu đúng ngày (phát hiện lệch múi giờ hoặc không lưu được)
+                var saved = await SupabaseClient.Instance
+                    .From<TournamentModel>()
                     .Where(x => x.Id == id)
-                    .Set(x => x.Title, title)
-                    .Set(x => x.Description, description)
-                    .Set(x => x.StartDate, start)
-                    .Set(x => x.EndDate, end)
-                    .Set(x => x.MaxParticipants, max)
-                    .Set(x => x.Status, status)
-                    .Update();
+                    .Single();
+
+                if (saved != null &&
+                    (saved.StartDate.Date != wantStart || saved.EndDate.Date != wantEnd))
+                {
+                    Warn($"Ngày đã lưu trong CSDL ({saved.StartDate:dd/MM/yyyy} - {saved.EndDate:dd/MM/yyyy}) " +
+                         $"khác ngày bạn chọn ({wantStart:dd/MM/yyyy} - {wantEnd:dd/MM/yyyy}).\n" +
+                         "Hãy gửi thông báo này cho người phụ trách để kiểm tra.");
+                    await LoadDataAsync();
+                    return;
+                }
 
                 MessageBox.Show("Cập nhật giải đấu thành công!", "Thông báo",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1064,6 +1257,14 @@ namespace PoolTournament
         private static bool IsOpenForRegistration(TournamentModel t) =>
             t.Status != "completed" && t.Status != "cancelled";
 
+        // Cơ thủ bị đình chỉ (suspended) hoặc ngừng hoạt động (inactive) không được thêm vào giải
+        private static bool IsEligiblePlayer(PlayerModel p)
+        {
+            string status = (p.Status ?? "").Trim();
+            return !status.Equals("suspended", StringComparison.OrdinalIgnoreCase)
+                && !status.Equals("inactive", StringComparison.OrdinalIgnoreCase);
+        }
+
         private void RefreshPlayerSection()
         {
             var tournament = CurrentTournament;
@@ -1111,7 +1312,15 @@ namespace PoolTournament
                 return;
             }
 
-            using var dialog = new AddPlayersDialog(_availablePlayers, remainingSlots);
+            var eligiblePlayers = _availablePlayers.Where(IsEligiblePlayer).ToList();
+            if (eligiblePlayers.Count == 0)
+            {
+                Warn("Không còn cơ thủ nào đủ điều kiện để thêm " +
+                     "(cơ thủ suspended hoặc inactive không được tham gia).");
+                return;
+            }
+
+            using var dialog = new AddPlayersDialog(eligiblePlayers, remainingSlots);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
             var selectedPlayers = dialog.SelectedPlayers;
@@ -1144,6 +1353,24 @@ namespace PoolTournament
                     return;
                 }
 
+                // Đọc lại trạng thái mới nhất, vì cơ thủ có thể vừa bị khóa ở màn hình quản lý cơ thủ
+                var latestRes = await SupabaseClient.Instance.From<PlayerModel>().Get();
+                _allPlayers = latestRes.Models;
+                var eligibleIds = _allPlayers.Where(IsEligiblePlayer).Select(p => p.Id).ToHashSet();
+
+                var blocked = playersToAdd.Where(p => !eligibleIds.Contains(p.Id)).ToList();
+                if (blocked.Count > 0)
+                {
+                    Warn("Không thể thêm các cơ thủ đã bị khóa, ngừng hoạt động hoặc đã bị xóa:\n\n" +
+                         string.Join("\n", blocked.Select(p => p.FullName)));
+                    playersToAdd = playersToAdd.Where(p => eligibleIds.Contains(p.Id)).ToList();
+                    if (playersToAdd.Count == 0)
+                    {
+                        await LoadParticipantsAsync(tournamentId);
+                        return;
+                    }
+                }
+
                 var participants = playersToAdd.Select(p => new TournamentParticipantModel
                 {
                     TournamentId = tournamentId,
@@ -1170,17 +1397,23 @@ namespace PoolTournament
             var tournament = CurrentTournament;
             if (tournament == null) return;
 
-            int index = lstParticipants.SelectedIndex;
-            if (index < 0 || index >= _registeredPlayers.Count)
+            var players = lstParticipants.SelectedIndices
+                .Cast<int>()
+                .Where(i => i >= 0 && i < _registeredPlayers.Count)
+                .Select(i => _registeredPlayers[i])
+                .ToList();
+
+            if (players.Count == 0)
             {
                 Warn("Vui lòng chọn cơ thủ cần xóa khỏi giải!");
                 return;
             }
 
-            var player = _registeredPlayers[index];
+            string names = string.Join("\n", players.Take(10).Select(p => "• " + p.FullName));
+            if (players.Count > 10) names += $"\n... và {players.Count - 10} cơ thủ khác";
 
             var confirm = MessageBox.Show(
-                $"Xóa cơ thủ \"{player.FullName}\" khỏi giải \"{tournament.Title}\"?",
+                $"Xóa {players.Count} cơ thủ khỏi giải \"{tournament.Title}\"?\n\n{names}",
                 "Xác nhận",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question
@@ -1189,7 +1422,6 @@ namespace PoolTournament
             if (confirm != DialogResult.Yes) return;
 
             Guid tournamentId = tournament.Id;
-            Guid playerId = player.Id;
 
             await RunAsync(async () =>
             {
@@ -1200,14 +1432,29 @@ namespace PoolTournament
                     return;
                 }
 
-                await SupabaseClient.Instance
-                    .From<TournamentParticipantModel>()
-                    .Where(x => x.TournamentId == tournamentId && x.PlayerId == playerId)
-                    .Delete();
+                try
+                {
+                    foreach (var player in players)
+                    {
+                        Guid playerId = player.Id;
+                        await SupabaseClient.Instance
+                            .From<TournamentParticipantModel>()
+                            .Where(x => x.TournamentId == tournamentId && x.PlayerId == playerId)
+                            .Delete();
+                    }
+                }
+                finally
+                {
+                    // Lỗi giữa chừng vẫn phải tải lại để danh sách khớp với CSDL
+                    await LoadParticipantsAsync(tournamentId);
+                    await RebindGridAsync(false);
+                }
 
-                await LoadParticipantsAsync(tournamentId);
-                await RebindGridAsync(false);
+                MessageBox.Show($"Đã xóa {players.Count} cơ thủ khỏi giải", "Thông báo",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+
+            RefreshPlayerSection();
         }
     }
 }
