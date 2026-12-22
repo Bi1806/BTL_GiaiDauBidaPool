@@ -69,6 +69,31 @@ namespace PoolTournament.Services
     // Kết quả ghi tỉ số trực tiếp: Finished = true khi đã có người chạm RaceTo và trận được chốt
     public record LiveScoreResult(int Score1, int Score2, bool Finished, Guid? WinnerId, string WinnerName);
 
+    // DTO cho màn hình Lịch thi đấu (Giai đoạn 1 & 2)
+    public record ScheduleSlotInput(DateTime StartLocal, int DurationMinutes, Guid? TableId);
+    public record ScheduleConflict(string Code, string Message);
+    public record AutoScheduleResult(int Scheduled, int Skipped, List<ScheduleConflict> Conflicts);
+    public record ScheduleRow(
+        MatchModel Match,
+        string TournamentTitle,
+        string Player1Name,
+        string Player2Name,
+        string TableName)
+    {
+        public string RoundDisplay => RoundCode.Display(Match.RoundName);
+        public DateTime? StartLocal => Match.ScheduledTime?.ToLocalTime();
+        public DateTime? EndLocal => Match.ScheduledEndTime?.ToLocalTime();
+    }
+
+    // Cấu hình lịch thi đấu theo giải (Giai đoạn 2)
+    public record ScheduleConfig(
+        int DurationMinutes,
+        int BreakMinutes,
+        int MinRestMinutes,
+        TimeSpan DayOpen,
+        TimeSpan DayClose,
+        DateTime StartLocal);
+
     // ==========================================
     // SERVICE
     // ==========================================
@@ -77,6 +102,9 @@ namespace PoolTournament.Services
         // Luật thi đấu: đua tới 9 ván, ai chạm 9 trước thì thắng trận
         public const int RaceTo = 9;
         public const int PointsPerWin = 3;
+        public const int DefaultMatchMinutes = 45;
+        public const int MinMatchMinutes = 15;
+        public const int MaxMatchMinutes = 300;
 
         private static Supabase.Client Db =>
             SupabaseClient.Instance
@@ -414,14 +442,23 @@ namespace PoolTournament.Services
 
             // PostgREST requires object-valued selectors; nullable columns can box to null intentionally.
 #pragma warning disable CS8603
-            // 1. Lưu kết quả
-            await Db.From<MatchModel>()
+            // 1. Lưu kết quả (nếu chưa có thời gian thì suy từ thời điểm chốt trận)
+            int dur = match.EstimatedMinutes >= MinMatchMinutes && match.EstimatedMinutes <= MaxMatchMinutes
+                ? match.EstimatedMinutes : DefaultMatchMinutes;
+            var q = Db.From<MatchModel>()
                 .Where(x => x.Id == matchId)
                 .Set(x => x.ScorePlayer1, score1)
                 .Set(x => x.ScorePlayer2, score2)
                 .Set(x => x.WinnerId, (Guid?)winner)
-                .Set(x => x.Status, MatchStatus.Completed)
-                .Update();
+                .Set(x => x.Status, MatchStatus.Completed);
+            if (!match.ScheduledTime.HasValue)
+            {
+                DateTime nowUtc = DateTime.UtcNow;
+                q = q.Set(x => x.ScheduledTime, (DateTime?)nowUtc.AddMinutes(-dur))
+                     .Set(x => x.ScheduledEndTime, (DateTime?)nowUtc)
+                     .Set(x => x.EstimatedMinutes, dur);
+            }
+            await q.Update();
 
             // 2. Trả bàn
             if (match.TableId.HasValue)
@@ -638,12 +675,22 @@ namespace PoolTournament.Services
             table.UpdatedAt = DateTime.UtcNow;
             await Db.From<TournamentTable>().Update(table);
 
+            // Nếu trận chưa có lịch (đi từ luồng Bàn đấu), gán thời gian bắt đầu thực tế
+            int dur = match.EstimatedMinutes >= MinMatchMinutes && match.EstimatedMinutes <= MaxMatchMinutes
+                ? match.EstimatedMinutes : DefaultMatchMinutes;
 #pragma warning disable CS8603
-            await Db.From<MatchModel>()
+            var q = Db.From<MatchModel>()
                 .Where(x => x.Id == matchId)
                 .Set(x => x.TableId, (Guid?)tableId)
-                .Set(x => x.Status, MatchStatus.Ongoing)
-                .Update();
+                .Set(x => x.Status, MatchStatus.Ongoing);
+            if (!match.ScheduledTime.HasValue)
+            {
+                DateTime nowUtc = DateTime.UtcNow;
+                q = q.Set(x => x.ScheduledTime, (DateTime?)nowUtc)
+                     .Set(x => x.ScheduledEndTime, (DateTime?)nowUtc.AddMinutes(dur))
+                     .Set(x => x.EstimatedMinutes, dur);
+            }
+            await q.Update();
 #pragma warning restore CS8603
         }
 
@@ -788,6 +835,562 @@ namespace PoolTournament.Services
             await Db.From<TournamentModel>()
                 .Where(x => x.Id == tournamentId)
                 .Delete();
+        }
+
+        // ---------- LỊCH THI ĐẤU (GIAI ĐOẠN 1 & 2) ----------
+
+        public static async Task<List<ScheduleRow>> GetScheduleRowsAsync(Guid? tournamentId = null)
+        {
+            var tours = await Db.From<TournamentModel>().Get();
+            var tourMap = tours.Models.ToDictionary(t => t.Id, t => t.Title ?? "(Giải đấu)");
+
+            var matchRes = await Db.From<MatchModel>().Get();
+            IEnumerable<MatchModel> matches = matchRes.Models;
+            if (tournamentId.HasValue)
+                matches = matches.Where(m => m.TournamentId == tournamentId.Value);
+
+            var list = matches.ToList();
+            var playersRes = await Db.From<PlayerModel>().Get();
+            var players = playersRes.Models.ToDictionary(p => p.Id, p => p.FullName ?? "?");
+
+            var tablesRes = await Db.From<TournamentTable>().Get();
+            var tables = tablesRes.Models.ToDictionary(t => t.Id, t => t.TableName ?? "");
+
+            string P(Guid? id) => id.HasValue && players.TryGetValue(id.Value, out var n) ? n : "Chưa xác định";
+            string Tn(Guid? id) => id.HasValue && tables.TryGetValue(id.Value, out var n) ? n : "(Chưa gán bàn)";
+
+            return list
+                .OrderBy(m => m.ScheduledTime ?? DateTime.MaxValue)
+                .ThenBy(m => m.TournamentId)
+                .ThenBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
+                .ThenByDescending(m => RoundCode.IsKnockout(m.RoundName) ? RoundCode.KnockoutSize(m.RoundName) : 0)
+                .ThenBy(m => m.MatchNumber)
+                .Select(m => new ScheduleRow(
+                    m,
+                    tourMap.TryGetValue(m.TournamentId, out var tt) ? tt : "(Giải đấu)",
+                    P(m.Player1Id),
+                    P(m.Player2Id),
+                    Tn(m.TableId)))
+                .ToList();
+        }
+
+        public static async Task<List<ScheduleConflict>> ValidateScheduleAsync(Guid matchId, ScheduleSlotInput input)
+        {
+            var conflicts = new List<ScheduleConflict>();
+            var match = await Db.From<MatchModel>().Where(x => x.Id == matchId).Single()
+                ?? throw new InvalidOperationException("Không tìm thấy trận đấu.");
+
+            if (match.Status == MatchStatus.Completed)
+                throw new InvalidOperationException("Trận đấu đã kết thúc, không thể xếp lịch.");
+
+            if (!match.Player1Id.HasValue || !match.Player2Id.HasValue)
+                throw new InvalidOperationException("Trận đấu chưa đủ 2 cơ thủ, không thể xếp lịch.");
+
+            if (input.DurationMinutes < MinMatchMinutes || input.DurationMinutes > MaxMatchMinutes)
+                throw new ArgumentException($"Thời lượng trận phải từ {MinMatchMinutes} đến {MaxMatchMinutes} phút.");
+
+            DateTime startUtc = input.StartLocal.Kind == DateTimeKind.Utc
+                ? input.StartLocal
+                : input.StartLocal.ToUniversalTime();
+            DateTime endUtc = startUtc.AddMinutes(input.DurationMinutes);
+            if (endUtc <= startUtc)
+                throw new ArgumentException("Thời gian kết thúc phải lớn hơn thời gian bắt đầu.");
+
+            var all = (await Db.From<MatchModel>().Get()).Models;
+            var others = all.Where(m => m.Id != matchId && m.Status != MatchStatus.Completed && m.ScheduledTime.HasValue).ToList();
+
+            DateTime EndOf(MatchModel m)
+            {
+                var s = m.ScheduledTime!.Value;
+                if (m.ScheduledEndTime.HasValue) return m.ScheduledEndTime.Value;
+                int mins = m.EstimatedMinutes > 0 ? m.EstimatedMinutes : DefaultMatchMinutes;
+                return s.AddMinutes(mins);
+            }
+
+            bool Overlap(DateTime s1, DateTime e1, DateTime s2, DateTime e2) => s1 < e2 && s2 < e1;
+
+            var playerRes = await Db.From<PlayerModel>().Get();
+            var players = playerRes.Models.ToDictionary(p => p.Id, p => p.FullName ?? "?");
+            string P(Guid id) => players.TryGetValue(id, out var n) ? n : "Cơ thủ";
+
+            var tableRes = await Db.From<TournamentTable>().Get();
+            var tables = tableRes.Models.ToDictionary(t => t.Id, t => t.TableName ?? "Bàn");
+
+            foreach (var o in others)
+            {
+                var os = o.ScheduledTime!.Value.ToUniversalTime();
+                var oe = EndOf(o).ToUniversalTime();
+                if (!Overlap(startUtc, endUtc, os, oe)) continue;
+
+                if (input.TableId.HasValue && o.TableId.HasValue && o.TableId.Value == input.TableId.Value)
+                {
+                    string tname = tables.TryGetValue(input.TableId.Value, out var tn) ? tn : "Bàn";
+                    conflicts.Add(new ScheduleConflict("TABLE", $"Trùng bàn '{tname}' với trận #{o.MatchNumber} ({RoundCode.Display(o.RoundName)}) lúc {os.ToLocalTime():dd/MM HH:mm}."));
+                }
+
+                var mp = new[] { match.Player1Id, match.Player2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
+                var op = new[] { o.Player1Id, o.Player2Id }.Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
+                foreach (var pid in mp.Intersect(op))
+                {
+                    conflicts.Add(new ScheduleConflict("PLAYER", $"Cơ thủ '{P(pid)}' bị trùng lịch với trận #{o.MatchNumber} ({RoundCode.Display(o.RoundName)}) lúc {os.ToLocalTime():dd/MM HH:mm}."));
+                }
+            }
+
+            // Cảnh báo thứ tự vòng đấu (KO sau vòng bảng / vòng trước) - chỉ cảnh báo, không chặn
+            if (RoundCode.IsKnockout(match.RoundName))
+            {
+                int size = RoundCode.KnockoutSize(match.RoundName);
+                var sameTour = all.Where(m => m.TournamentId == match.TournamentId).ToList();
+                var groupUnfinished = sameTour.Where(m => m.RoundName == RoundCode.Group && m.Status != MatchStatus.Completed).ToList();
+                if (groupUnfinished.Count > 0)
+                    conflicts.Add(new ScheduleConflict("ORDER_WARN", $"Lưu ý: còn {groupUnfinished.Count} trận vòng bảng chưa hoàn tất (nên xếp KO sau vòng bảng)."));
+
+                int prev = size * 2;
+                string prevRound = RoundCode.Knockout(prev);
+                var prevMatches = sameTour.Where(m => m.RoundName == prevRound).ToList();
+                if (prevMatches.Count > 0 && prevMatches.Any(pm =>
+                    pm.Status != MatchStatus.Completed &&
+                    (!pm.ScheduledTime.HasValue || EndOf(pm) > startUtc)))
+                {
+                    conflicts.Add(new ScheduleConflict("ORDER_WARN", $"Lưu ý: vòng trước ({RoundCode.Display(prevRound)}) chưa hoàn tất/xếp lịch xong trước thời điểm này."));
+                }
+            }
+
+            // Cảnh báo khung giờ mở/đóng cửa & ngày thi đấu của giải (Giai đoạn 2)
+            var tour = await Db.From<TournamentModel>().Where(x => x.Id == match.TournamentId).Single();
+            if (tour != null)
+            {
+                var cfg = await GetScheduleConfigAsync(match.TournamentId);
+                var sLocal = startUtc.ToLocalTime();
+                var eLocal = endUtc.ToLocalTime();
+                var openLocal = sLocal.Date.Add(cfg.DayOpen);
+                var closeLocal = sLocal.Date.Add(cfg.DayClose);
+                if (sLocal < openLocal || eLocal > closeLocal)
+                    conflicts.Add(new ScheduleConflict("WINDOW_WARN",
+                        $"Lưu ý: {sLocal:HH:mm}-{eLocal:HH:mm} nằm ngoài giờ thi đấu của giải ({FormatClock(cfg.DayOpen)}-{FormatClock(cfg.DayClose)})."));
+                if (eLocal.Date > tour.EndDate.ToLocalTime().Date)
+                    conflicts.Add(new ScheduleConflict("WINDOW_WARN",
+                        $"Lưu ý: ngày xếp lịch vượt quá ngày kết thúc giải ({tour.EndDate.ToLocalTime():dd/MM/yyyy})."));
+                if (sLocal.Date < cfg.StartLocal.Date)
+                    conflicts.Add(new ScheduleConflict("WINDOW_WARN",
+                        $"Lưu ý: ngày xếp lịch sớm hơn ngày bắt đầu xếp lịch ({cfg.StartLocal:dd/MM/yyyy})."));
+            }
+
+            return conflicts
+                .GroupBy(c => c.Code + "|" + c.Message)
+                .Select(g => g.First())
+                .ToList();
+        }
+
+        public static async Task ScheduleMatchAsync(Guid matchId, DateTime startLocal, int durationMinutes, Guid? tableId)
+        {
+            var input = new ScheduleSlotInput(startLocal, durationMinutes, tableId);
+            var conflicts = await ValidateScheduleAsync(matchId, input);
+            var hard = conflicts.Where(c => c.Code != "ORDER_WARN").ToList();
+            if (hard.Count > 0)
+                throw new InvalidOperationException(string.Join("\n", hard.Select(c => "- " + c.Message)));
+
+            var match = await Db.From<MatchModel>().Where(x => x.Id == matchId).Single()
+                ?? throw new InvalidOperationException("Không tìm thấy trận đấu.");
+
+            if (match.Status == MatchStatus.Ongoing)
+                throw new InvalidOperationException("Trận đang diễn ra, không thay đổi lịch trên màn hình này (hãy dùng màn hình Bàn đấu để điều chỉnh bàn/kết quả).");
+
+            if (tableId.HasValue)
+            {
+                var table = await Db.From<TournamentTable>().Where(x => x.Id == tableId).Single()
+                    ?? throw new InvalidOperationException("Không tìm thấy bàn.");
+                if (!table.IsActive) throw new InvalidOperationException("Bàn đang ngưng hoạt động.");
+                if (table.Status == TableStatus.InUse && table.CurrentMatchId != matchId)
+                    throw new InvalidOperationException($"Bàn \"{table.TableName}\" đang có trận diễn ra.");
+            }
+
+            DateTime startUtc = startLocal.Kind == DateTimeKind.Utc ? startLocal : startLocal.ToUniversalTime();
+            DateTime endUtc = startUtc.AddMinutes(durationMinutes);
+
+#pragma warning disable CS8603
+            await Db.From<MatchModel>()
+                .Where(x => x.Id == matchId)
+                .Set(x => x.ScheduledTime, (DateTime?)startUtc)
+                .Set(x => x.ScheduledEndTime, (DateTime?)endUtc)
+                .Set(x => x.EstimatedMinutes, durationMinutes)
+                .Set(x => x.TableId, (Guid?)tableId)
+                .Update();
+#pragma warning restore CS8603
+        }
+
+        public static async Task ClearScheduleAsync(Guid matchId)
+        {
+            var match = await Db.From<MatchModel>().Where(x => x.Id == matchId).Single()
+                ?? throw new InvalidOperationException("Không tìm thấy trận đấu.");
+            if (match.Status == MatchStatus.Ongoing)
+                throw new InvalidOperationException("Trận đang diễn ra, hãy giải phóng/kết thúc trận trước khi bỏ lịch.");
+
+#pragma warning disable CS8603
+            await Db.From<MatchModel>()
+                .Where(x => x.Id == matchId)
+                .Set(x => x.ScheduledTime, (DateTime?)null)
+                .Set(x => x.ScheduledEndTime, (DateTime?)null)
+                .Update();
+#pragma warning restore CS8603
+        }
+
+        /// <summary>
+        /// Bổ sung thời gian cho các trận đã có đủ 2 cơ thủ + bàn + trạng thái Đang đấu/Xong
+        /// nhưng bị thiếu scheduled_time (dữ liệu cũ trước khi có tính năng lịch).
+        /// - Đang đấu: ưu tiên tables.updated_at (thời điểm gán bàn/bắt đầu), nếu không hợp lệ thì dùng thời điểm hiện tại.
+        /// - Xong: dựng lại thời gian theo thứ tự vòng/trận trên từng bàn, gần sát thời điểm hiện tại,
+        ///   không đè lên các trận đã có lịch trên cùng bàn.
+        /// </summary>
+        public static async Task<int> BackfillPlayedMatchTimesAsync()
+        {
+            var all = (await Db.From<MatchModel>().Get()).Models;
+            var tours = (await Db.From<TournamentModel>().Get()).Models.ToDictionary(t => t.Id);
+            var tables = (await Db.From<TournamentTable>().Get()).Models.ToDictionary(t => t.Id);
+
+            var targets = all.Where(m => !m.ScheduledTime.HasValue
+                                         && (m.Status == MatchStatus.Ongoing || m.Status == MatchStatus.Completed)
+                                         && m.Player1Id.HasValue && m.Player2Id.HasValue
+                                         && m.TableId.HasValue).ToList();
+            if (targets.Count == 0) return 0;
+
+            int DurationOf(MatchModel m)
+            {
+                if (m.EstimatedMinutes >= MinMatchMinutes && m.EstimatedMinutes <= MaxMatchMinutes)
+                    return m.EstimatedMinutes;
+                if (tours.TryGetValue(m.TournamentId, out var t) && t.MatchDurationMinutes >= MinMatchMinutes)
+                    return Math.Clamp(t.MatchDurationMinutes, MinMatchMinutes, MaxMatchMinutes);
+                return DefaultMatchMinutes;
+            }
+            int BreakOf(MatchModel m) =>
+                tours.TryGetValue(m.TournamentId, out var t) ? Math.Clamp(t.BreakMinutes, 0, 120) : 5;
+
+            DateTime EndOf(MatchModel m)
+            {
+                var s = m.ScheduledTime!.Value;
+                return m.ScheduledEndTime ?? s.AddMinutes(DurationOf(m));
+            }
+
+            DateTime nowUtc = DateTime.UtcNow;
+            int updated = 0;
+
+            async Task WriteAsync(MatchModel m, DateTime startUtc, int dur)
+            {
+#pragma warning disable CS8603
+                await Db.From<MatchModel>()
+                    .Where(x => x.Id == m.Id)
+                    .Set(x => x.ScheduledTime, (DateTime?)startUtc)
+                    .Set(x => x.ScheduledEndTime, (DateTime?)startUtc.AddMinutes(dur))
+                    .Set(x => x.EstimatedMinutes, dur)
+                    .Update();
+#pragma warning restore CS8603
+                m.ScheduledTime = startUtc;
+                m.ScheduledEndTime = startUtc.AddMinutes(dur);
+                m.EstimatedMinutes = dur;
+                updated++;
+            }
+
+            // 1) Trận đang đấu: lấy thời điểm gán bàn từ tables.updated_at nếu nằm trong 24h gần đây
+            DateTime fallbackStart = new(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, DateTimeKind.Utc);
+            foreach (var m in targets.Where(x => x.Status == MatchStatus.Ongoing))
+            {
+                DateTime start = fallbackStart;
+                if (m.TableId.HasValue && tables.TryGetValue(m.TableId.Value, out var tb)
+                    && tb.CurrentMatchId == m.Id
+                    && tb.UpdatedAt > DateTime.MinValue.AddDays(2)
+                    && tb.UpdatedAt <= nowUtc.AddMinutes(5)
+                    && tb.UpdatedAt >= nowUtc.AddHours(-24))
+                    start = tb.UpdatedAt;
+                await WriteAsync(m, start, DurationOf(m));
+            }
+
+            // 2) Trận đã xong: dựng lại lần lượt trên từng bàn, kết thúc gần hiện tại nhất có thể
+            foreach (var grp in targets.Where(x => x.Status == MatchStatus.Completed).GroupBy(x => x.TableId!.Value))
+            {
+                var ordered = grp.OrderBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
+                                 .ThenByDescending(m => RoundCode.IsKnockout(m.RoundName) ? RoundCode.KnockoutSize(m.RoundName) : 0)
+                                 .ThenBy(m => m.MatchNumber)
+                                 .ToList();
+                int firstDur = DurationOf(ordered[0]);
+                int brk = BreakOf(ordered[0]);
+                int total = ordered.Sum(m => DurationOf(m) + brk);
+                DateTime cursor = nowUtc.AddMinutes(-total);
+                if (tours.TryGetValue(ordered[0].TournamentId, out var tour)
+                    && tour.StartDate.ToUniversalTime() > cursor)
+                    cursor = tour.StartDate.ToUniversalTime();
+
+                foreach (var m in ordered)
+                {
+                    int dur = DurationOf(m);
+                    // Đẩy lui nếu đụng trận đã có lịch thật trên cùng bàn
+                    foreach (var busy in all.Where(x => x.Id != m.Id && x.ScheduledTime.HasValue && x.TableId == grp.Key))
+                    {
+                        var bs = busy.ScheduledTime!.Value.ToUniversalTime();
+                        var be = EndOf(busy).ToUniversalTime();
+                        if (cursor < be && bs < cursor.AddMinutes(dur))
+                            cursor = be.AddMinutes(brk);
+                    }
+                    await WriteAsync(m, cursor, dur);
+                    cursor = cursor.AddMinutes(dur + brk);
+                }
+            }
+
+            return updated;
+        }
+
+        // ---------- CẤU HÌNH LỊCH THEO GIẢI (GIAI ĐOẠN 2) ----------
+
+        public static TimeSpan ParseClock(string? text, TimeSpan fallback)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return fallback;
+            var parts = text.Trim().Split(':');
+            if (parts.Length == 2 && int.TryParse(parts[0], out int h) && int.TryParse(parts[1], out int m)
+                && h >= 0 && h <= 23 && m >= 0 && m <= 59)
+                return new TimeSpan(h, m, 0);
+            return fallback;
+        }
+
+        public static string FormatClock(TimeSpan t) => $"{t.Hours:00}:{t.Minutes:00}";
+
+        public static void ValidateConfig(ScheduleConfig cfg)
+        {
+            if (cfg.DurationMinutes < MinMatchMinutes || cfg.DurationMinutes > MaxMatchMinutes)
+                throw new ArgumentException($"Thời lượng trận phải từ {MinMatchMinutes} đến {MaxMatchMinutes} phút.");
+            if (cfg.BreakMinutes < 0 || cfg.BreakMinutes > 120)
+                throw new ArgumentException("Thời gian nghỉ giữa 2 trận trên cùng bàn phải từ 0 đến 120 phút.");
+            if (cfg.MinRestMinutes < 0 || cfg.MinRestMinutes > 240)
+                throw new ArgumentException("Thời gian nghỉ tối thiểu của cơ thủ phải từ 0 đến 240 phút.");
+            if (cfg.DayClose <= cfg.DayOpen)
+                throw new ArgumentException("Giờ đóng cửa phải sau giờ mở cửa.");
+            if (cfg.StartLocal.Date.Add(cfg.DayClose) - cfg.StartLocal.Date.Add(cfg.DayOpen) < TimeSpan.FromMinutes(cfg.DurationMinutes))
+                throw new ArgumentException("Thời lượng trận vượt quá khung giờ thi đấu trong ngày.");
+        }
+
+        public static async Task<ScheduleConfig> GetScheduleConfigAsync(Guid tournamentId, DateTime? startOverride = null)
+        {
+            var tour = await GetTournamentAsync(tournamentId);
+            DateTime startLocal = startOverride ?? tour.ScheduleStartDate?.ToLocalTime() ?? tour.StartDate.ToLocalTime();
+            var day = ParseClock(tour.DayOpenTime, new TimeSpan(8, 0, 0));
+            var open = startLocal.Date.Add(day);
+            if (startLocal.TimeOfDay < day) startLocal = open;
+
+            var cfg = new ScheduleConfig(
+                tour.MatchDurationMinutes > 0 ? tour.MatchDurationMinutes : DefaultMatchMinutes,
+                tour.BreakMinutes,
+                tour.MinRestMinutes,
+                day,
+                ParseClock(tour.DayCloseTime, new TimeSpan(22, 0, 0)),
+                startLocal);
+            ValidateConfig(cfg);
+            return cfg;
+        }
+
+        public static async Task SaveScheduleConfigAsync(Guid tournamentId, ScheduleConfig cfg, bool useCustomStartDate = true)
+        {
+            ValidateConfig(cfg);
+#pragma warning disable CS8603
+            var q = Db.From<TournamentModel>()
+                .Where(x => x.Id == tournamentId)
+                .Set(x => x.MatchDurationMinutes, cfg.DurationMinutes)
+                .Set(x => x.BreakMinutes, cfg.BreakMinutes)
+                .Set(x => x.MinRestMinutes, cfg.MinRestMinutes)
+                .Set(x => x.DayOpenTime, FormatClock(cfg.DayOpen))
+                .Set(x => x.DayCloseTime, FormatClock(cfg.DayClose));
+            if (useCustomStartDate)
+                await q.Set(x => x.ScheduleStartDate, (DateTime?)cfg.StartLocal.Date).Update();
+            else
+                await q.Set(x => x.ScheduleStartDate, (DateTime?)null).Update();
+#pragma warning restore CS8603
+        }
+
+        // Giữ tương thích giai đoạn 1
+        public static Task<AutoScheduleResult> AutoScheduleAsync(Guid tournamentId, DateTime startLocal, int durationMinutes, int gapMinutes = 5)
+        {
+            var cfg = new ScheduleConfig(
+                durationMinutes,
+                gapMinutes,
+                0,
+                new TimeSpan(0, 0, 0),
+                new TimeSpan(23, 59, 0),
+                startLocal);
+            return AutoScheduleCoreAsync(tournamentId, cfg, ignoreDailyWindow: true, ignoreEndDate: true);
+        }
+
+        // Giai đoạn 2: dùng cấu hình lưu trên giải đấu
+        public static async Task<AutoScheduleResult> AutoScheduleAsync(Guid tournamentId)
+        {
+            var cfg = await GetScheduleConfigAsync(tournamentId);
+            return await AutoScheduleCoreAsync(tournamentId, cfg);
+        }
+
+        public static async Task<AutoScheduleResult> AutoScheduleCoreAsync(
+            Guid tournamentId, ScheduleConfig cfg, bool ignoreDailyWindow = false, bool ignoreEndDate = false)
+        {
+            ValidateConfig(cfg);
+
+            var tournament = await GetTournamentAsync(tournamentId);
+            var matches = await GetMatchesAsync(tournamentId);
+            var allMatches = (await Db.From<MatchModel>().Get()).Models;
+
+            var candidates = matches
+                .Where(m => m.Status == MatchStatus.Pending
+                            && !m.ScheduledTime.HasValue
+                            && m.Player1Id.HasValue
+                            && m.Player2Id.HasValue)
+                .OrderBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
+                .ThenByDescending(m => RoundCode.IsKnockout(m.RoundName) ? RoundCode.KnockoutSize(m.RoundName) : 0)
+                .ThenBy(m => m.MatchNumber)
+                .ToList();
+
+            var tables = (await Db.From<TournamentTable>().Get()).Models
+                .Where(t => t.IsActive && t.Status != TableStatus.Maintenance)
+                .OrderBy(t => t.SortOrder).ThenBy(t => t.TableName)
+                .ToList();
+
+            var conflicts = new List<ScheduleConflict>();
+            if (tables.Count == 0)
+                return new AutoScheduleResult(0, candidates.Count,
+                    new List<ScheduleConflict> { new("NO_TABLE", "Không có bàn nào đang hoạt động để xếp lịch.") });
+
+            DateTime EndOf(MatchModel m)
+            {
+                var s = m.ScheduledTime!.Value;
+                if (m.ScheduledEndTime.HasValue) return m.ScheduledEndTime.Value;
+                int mins = m.EstimatedMinutes > 0 ? m.EstimatedMinutes : DefaultMatchMinutes;
+                return s.AddMinutes(mins);
+            }
+
+            bool Overlap(DateTime s1, DateTime e1, DateTime s2, DateTime e2) => s1 < e2 && s2 < e1;
+
+            // Lịch bận của bàn & cơ thủ trên TẤT CẢ giải (tránh đụng liên giải)
+            var tableBusy = tables.ToDictionary(t => t.Id, _ => new List<(DateTime s, DateTime e)>());
+            var playerBusy = new Dictionary<Guid, List<(DateTime s, DateTime e)>>();
+
+            void AddBusy(Dictionary<Guid, List<(DateTime s, DateTime e)>> dict, Guid id, (DateTime s, DateTime e) slot)
+            {
+                if (!dict.TryGetValue(id, out var l)) { l = new List<(DateTime s, DateTime e)>(); dict[id] = l; }
+                l.Add(slot);
+            }
+
+            foreach (var m in allMatches.Where(x => x.Status != MatchStatus.Completed && x.ScheduledTime.HasValue))
+            {
+                var slot = (m.ScheduledTime!.Value.ToUniversalTime(), EndOf(m).ToUniversalTime());
+                if (m.TableId.HasValue && tableBusy.ContainsKey(m.TableId.Value)) tableBusy[m.TableId.Value].Add(slot);
+                if (m.Player1Id.HasValue) AddBusy(playerBusy, m.Player1Id.Value, slot);
+                if (m.Player2Id.HasValue) AddBusy(playerBusy, m.Player2Id.Value, slot);
+            }
+
+            DateTime baseUtc = cfg.StartLocal.Kind == DateTimeKind.Utc ? cfg.StartLocal : cfg.StartLocal.ToUniversalTime();
+            var tableCursor = tables.ToDictionary(t => t.Id, _ => baseUtc);
+            int duration = cfg.DurationMinutes;
+            int rest = cfg.MinRestMinutes;
+            int brk = cfg.BreakMinutes;
+
+            // Đưa startTime về đúng khung giờ trong ngày (UTC)
+            DateTime AlignToWindow(DateTime utc, out DateTime nextDayOpenUtc)
+            {
+                var local = utc.ToLocalTime();
+                var openLocal = local.Date.Add(cfg.DayOpen);
+                var closeLocal = local.Date.Add(cfg.DayClose);
+                nextDayOpenUtc = openLocal.AddDays(1).ToUniversalTime();
+                if (ignoreDailyWindow) return utc;
+                if (local < openLocal) return openLocal.ToUniversalTime();
+                if (local.AddMinutes(duration) > closeLocal) return nextDayOpenUtc;
+                return utc;
+            }
+
+            int scheduled = 0;
+            foreach (var m in candidates)
+            {
+                // Knockout: chỉ xếp khi cặp đấu đã xác định (2 cơ thủ có nghĩa vòng trước đã xong / bye)
+                // và không sớm hơn thời điểm kết thúc của các trận vòng trước chưa completed
+                DateTime koMinStartUtc = baseUtc;
+                if (RoundCode.IsKnockout(m.RoundName))
+                {
+                    int prevSize = RoundCode.KnockoutSize(m.RoundName) * 2;
+                    var prev = matches.Where(x => x.RoundName == RoundCode.Knockout(prevSize)
+                                                  && x.Status != MatchStatus.Completed
+                                                  && x.ScheduledTime.HasValue).ToList();
+                    if (prev.Count > 0)
+                        koMinStartUtc = prev.Max(x => EndOf(x).ToUniversalTime());
+                }
+
+                bool placed = false;
+                DateTime bestStart = DateTime.MaxValue;
+                Guid bestTable = Guid.Empty;
+
+                foreach (var t in tables)
+                {
+                    DateTime start = AlignToWindow(new[] { tableCursor[t.Id], baseUtc, koMinStartUtc }.Max(), out _);
+                    bool ok = false;
+
+                    for (int guard = 0; guard < 400; guard++)
+                    {
+                        var aligned = AlignToWindow(start, out var nextDayOpen);
+                        if (aligned != start) { start = aligned; continue; }
+                        DateTime end = start.AddMinutes(duration);
+                        var endLocal = end.ToLocalTime();
+
+                        if (!ignoreEndDate && endLocal.Date > tournament.EndDate.Date)
+                            break; // vượt quá ngày kết thúc giải -> bỏ qua bàn/ngày này
+
+                        DateTime next = start.AddMinutes(5);
+
+                        bool clash = tableBusy[t.Id].Any(x => Overlap(start, end, x.s, x.e));
+                        foreach (var x in tableBusy[t.Id].Where(x => Overlap(start, end, x.s, x.e)))
+                            if (x.e + TimeSpan.FromMinutes(brk) > next) next = x.e + TimeSpan.FromMinutes(brk);
+
+                        foreach (var pid in new[] { m.Player1Id, m.Player2Id }.Where(x => x.HasValue).Select(x => x!.Value))
+                        {
+                            if (!playerBusy.TryGetValue(pid, out var list)) continue;
+                            foreach (var x in list)
+                            {
+                                // Cơ thủ cần nghỉ tối thiểu 'rest' phút sau trận trước / trước trận sau
+                                var blockerStart = x.s - TimeSpan.FromMinutes(rest);
+                                var blockerEnd = x.e + TimeSpan.FromMinutes(rest);
+                                if (Overlap(start, end, blockerStart, blockerEnd))
+                                {
+                                    clash = true;
+                                    if (blockerEnd > next) next = blockerEnd;
+                                }
+                            }
+                        }
+
+                        if (!clash) { ok = true; break; }
+                        start = next > start ? next : start.AddMinutes(5);
+                    }
+
+                    if (!ok) continue;
+                    if (start < bestStart) { bestStart = start; bestTable = t.Id; placed = true; }
+                }
+
+                if (!placed)
+                {
+                    conflicts.Add(new ScheduleConflict("SKIP",
+                        $"Không tìm được slot hợp lệ cho trận #{m.MatchNumber} ({RoundCode.Display(m.RoundName)}) trong khung giờ/ngày của giải."));
+                    continue;
+                }
+
+                DateTime bestEnd = bestStart.AddMinutes(duration);
+#pragma warning disable CS8603
+                await Db.From<MatchModel>()
+                    .Where(x => x.Id == m.Id)
+                    .Set(x => x.ScheduledTime, (DateTime?)bestStart)
+                    .Set(x => x.ScheduledEndTime, (DateTime?)bestEnd)
+                    .Set(x => x.EstimatedMinutes, duration)
+                    .Set(x => x.TableId, (Guid?)bestTable)
+                    .Update();
+#pragma warning restore CS8603
+
+                var slot = (bestStart, bestEnd);
+                tableBusy[bestTable].Add(slot);
+                if (m.Player1Id.HasValue) AddBusy(playerBusy, m.Player1Id.Value, slot);
+                if (m.Player2Id.HasValue) AddBusy(playerBusy, m.Player2Id.Value, slot);
+                tableCursor[bestTable] = bestEnd.AddMinutes(brk);
+                scheduled++;
+            }
+
+            return new AutoScheduleResult(scheduled, candidates.Count - scheduled, conflicts);
         }
 
         // ---------- HELPER ----------

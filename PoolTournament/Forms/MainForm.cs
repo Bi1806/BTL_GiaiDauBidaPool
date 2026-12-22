@@ -697,7 +697,7 @@ namespace PoolTournament
 
         private void btnTables_Click(object sender, EventArgs e) => ShowFeaturePage<TableForm>(btnTables);
 
-        private void btnSchedule_Click(object? sender, EventArgs e) => ShowComingSoon("Lịch thi đấu", btnSchedule);
+        private void btnSchedule_Click(object? sender, EventArgs e) => ShowFeaturePage<ScheduleForm>(btnSchedule);
 
         private void btnBracket_Click(object? sender, EventArgs e) => ShowComingSoon("Bracket", btnBracket);
 

@@ -14,11 +14,11 @@ namespace PoolTournament.Models
         [Column("tournament_id")]
         public Guid TournamentId { get; set; }
 
-        // Trận vòng bảng có group_id; trận loại trực tiếp để null
+        // Tr?n v�ng b?ng c� group_id; tr?n lo?i tr?c ti?p d? null
         [Column("group_id", NullValueHandling = NullValueHandling.Include)]
         public Guid? GroupId { get; set; }
 
-        // "GROUP" hoặc "KO_16", "KO_8", "KO_4", "KO_2" (xem RoundCode)
+        // "GROUP" ho?c "KO_16", "KO_8", "KO_4", "KO_2" (xem RoundCode)
         [Column("round_name")]
         public string RoundName { get; set; } = "";
 
@@ -49,5 +49,11 @@ namespace PoolTournament.Models
 
         [Column("scheduled_time")]
         public DateTime? ScheduledTime { get; set; }
+
+        [Column("scheduled_end_time", NullValueHandling = NullValueHandling.Include)]
+        public DateTime? ScheduledEndTime { get; set; }
+
+        [Column("estimated_minutes")]
+        public int EstimatedMinutes { get; set; } = 45;
     }
 }

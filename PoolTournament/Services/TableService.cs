@@ -168,8 +168,7 @@ namespace PoolTournament.Services
             var candidates = matchRes.Models
                 .Where(m => ongoingTours.ContainsKey(m.TournamentId)
                             && m.Player1Id.HasValue
-                            && m.Player2Id.HasValue
-                            && !m.TableId.HasValue)
+                            && m.Player2Id.HasValue)
                 .OrderBy(m => ongoingTours[m.TournamentId])
                 .ThenBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
                 .ThenBy(m => m.MatchNumber)

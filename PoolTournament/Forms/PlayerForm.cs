@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using PoolTournament.Models;
 using PoolTournament.Services;
+using System.ComponentModel;
 
 namespace PoolTournament
 {
@@ -113,6 +114,8 @@ namespace PoolTournament
         {
             private const int WM_PAINT = 0x000F;
             private bool _hover;
+
+            [DefaultValue("")]
             public string Placeholder { get; set; } = string.Empty;
 
             public DarkComboBox()
