@@ -1,5 +1,6 @@
 ﻿using PoolTournament.Forms;
 using PoolTournament.Models;
+using PoolTournament.Services;
 using Postgrest.Attributes;
 using static Postgrest.Constants;
 using Postgrest.Models;
@@ -110,6 +111,10 @@ namespace PoolTournament
                     await SupabaseClient.InitializeAsync();
 
                 if (SupabaseClient.Instance == null) return;
+
+                // Tự cập nhật trạng thái giải theo ngày bắt đầu trước khi thống kê
+                try { await TournamentService.SyncStatusByDateAsync(); }
+                catch { /* không chặn dashboard */ }
 
                 // Chạy song song 4 truy vấn để giảm tổng thời gian chờ mạng
                 var tournamentsTask = LoadTournamentsSafeAsync();
