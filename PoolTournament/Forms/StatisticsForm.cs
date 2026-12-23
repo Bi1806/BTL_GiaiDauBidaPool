@@ -1001,7 +1001,7 @@ namespace PoolTournament.Forms
             }
         }
 
-     
+
 
         // =========================================================================
         // HỘP THOẠI XEM TRƯỚC VĂN BẢN CHUẨN CHXHCN VIỆT NAM / EXCEL & XUẤT PDF, EXCEL, CSV
@@ -1022,7 +1022,7 @@ namespace PoolTournament.Forms
 
             private Button _btnTabPaper = null!;
             private Button _btnTabExcel = null!;
-        
+
             private Button _btnExcel = null!;
             private Button _btnPdf = null!;
             private Button _btnClose = null!;
@@ -1241,6 +1241,10 @@ namespace PoolTournament.Forms
                     path => ExportXlsx(path, _tournament, _report, _playerStats, _meta));
                 _btnClose.Click += (_, _) => Close();
 
+                // Cơ thủ chỉ được xem trước, không được xuất file
+                _btnPdf.Visible = !AuthSession.IsPlayer;
+                _btnExcel.Visible = !AuthSession.IsPlayer;
+
                 pnlFooter.Controls.AddRange(new Control[] { _lblFooterInfo, _btnPdf, _btnExcel, _btnClose });
                 pnlFooter.Resize += (_, _) =>
                 {
@@ -1307,11 +1311,14 @@ namespace PoolTournament.Forms
                 var sheet = BuildExcelSheet(_tournament, _report, _playerStats, _meta);
                 _excelCanvas.SetSheet(sheet);
 
-                _lblFooterInfo.Text = $"Sẵn sàng xuất PDF, Excel (.xlsx)  •  {sheet.RowCount} dòng × {sheet.Widths.Length} cột";
+                string mode = AuthSession.IsPlayer ? "Chế độ chỉ xem" : "Sẵn sàng xuất PDF, Excel (.xlsx)";
+                _lblFooterInfo.Text = $"{mode}  •  {sheet.RowCount} dòng × {sheet.Widths.Length} cột";
             }
 
             private void ExportTo(string kind, string ext, string filter, Action<string> write)
             {
+                if (AuthSession.IsPlayer) return;
+
                 using var sfd = new SaveFileDialog
                 {
                     Title = $"Lưu Báo cáo Thống kê Giải đấu ({kind})",
@@ -1984,6 +1991,7 @@ namespace PoolTournament.Forms
 
             _btnExportCsv = CreateStyledButton("⇩  Xem trước & Xuất file", S(178), S(34), AccentBlue, Color.White, Color.Empty);
             _btnExportCsv.Click += BtnExportCsv_Click;
+            if (AuthSession.IsPlayer) _btnExportCsv.Text = "Xem trước báo cáo";
 
             _pnlTop.Controls.AddRange(new Control[] { lblTitle, _lblTournamentMeta, _cboTournament, _btnReload, _btnExportCsv });
             _pnlTop.Resize += (_, _) => LayoutTopControls();
@@ -3396,38 +3404,10 @@ namespace PoolTournament.Forms
                 DocumentNumber = $"{DateTime.Now:ddMM}/BC-BTC-{DateTime.Now:yyyy}"
             };
 
-            try
-            {
-                string topTitle = TopLevelControl?.Text ?? FindForm()?.Text ?? "";
-                const string marker = "Xin chào:";
-                int idx = topTitle.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-                if (idx >= 0)
-                {
-                    string raw = topTitle[(idx + marker.Length)..].Trim();
-                    int openP = raw.LastIndexOf('(');
-                    int closeP = raw.LastIndexOf(')');
-                    if (openP > 0 && closeP > openP)
-                    {
-                        meta.PreparedBy = raw[..openP].Trim();
-                        string roleCode = raw[(openP + 1)..closeP].Trim().ToUpperInvariant();
-                        meta.PreparedRole = roleCode switch
-                        {
-                            "ADMIN" => "Quản trị viên hệ thống",
-                            "REFEREE" => "Trọng tài điều hành",
-                            "ORGANIZER" => "Trưởng Ban Tổ chức",
-                            _ => roleCode
-                        };
-                    }
-                    else if (!string.IsNullOrWhiteSpace(raw))
-                    {
-                        meta.PreparedBy = raw;
-                    }
-                }
-            }
-            catch
-            {
-                // Giữ mặc định nếu không đọc được tiêu đề
-            }
+            string reporterName = AuthSession.DisplayName;
+            string reporterRole = AuthSession.RoleDisplayName;
+            if (!string.IsNullOrWhiteSpace(reporterName)) meta.PreparedBy = reporterName;
+            if (!string.IsNullOrWhiteSpace(reporterRole)) meta.PreparedRole = reporterRole;
 
             return meta;
         }

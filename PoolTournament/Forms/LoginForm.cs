@@ -1,5 +1,6 @@
 using PoolTournament.Forms;
 using PoolTournament.Models;
+using PoolTournament.Services;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -457,82 +458,60 @@ namespace PoolTournament
         // ==========================================
         // XỬ LÝ ĐĂNG NHẬP VỚI SUPABASE
         // ==========================================
+        // Đổi Placeholder / nhãn ô tài khoản thành: "Tên đăng nhập hoặc Gmail"
         private async void btnLogin_Click(object sender, EventArgs e)
         {
-            string username = txtUsername.Text.Trim();
+            string identifier = txtUsername.Text.Trim();
             string password = txtPassword.Text;
 
-            if (string.IsNullOrWhiteSpace(username))
-            {
-                MessageBox.Show("Vui lòng nhập tên đăng nhập!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtUsername.Focus();
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(password))
-            {
-                MessageBox.Show("Vui lòng nhập mật khẩu!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtPassword.Focus();
-                return;
-            }
-            if (username.Length < 3)
-            {
-                MessageBox.Show("Tên đăng nhập phải có ít nhất 3 ký tự!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtUsername.Focus();
-                return;
-            }
-            if (password.Length < 6)
-            {
-                MessageBox.Show("Mật khẩu phải có ít nhất 6 ký tự!", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtPassword.Focus();
-                return;
-            }
-
             btnLogin.Enabled = false;
-            btnLogin.Text = "ĐANG XỬ LÝ...";
-
+            UseWaitCursor = true;
             try
             {
-                await SupabaseClient.InitializeAsync();
-                if (SupabaseClient.Instance == null)
-                    throw new Exception("Supabase chưa được khởi tạo.");
-
-                string hashedPassword = HashPassword(password);
-
-                var response = await SupabaseClient.Instance
-                    .From<User>()
-                    .Where(x => x.Username == username && x.PasswordHash == hashedPassword)
-                    .Get();
-
-                var currentUser = response.Model;
-
-                if (currentUser != null)
+                var result = await AuthService.LoginAsync(identifier, password);
+                if (!result.Success || result.User == null)
                 {
-                    MessageBox.Show(
-                        $"Đăng nhập thành công!\nXin chào: {currentUser.FullName} ({currentUser.Role?.ToUpper()})",
-                        "Thông báo",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information
-                    );
-
-                    MainForm mainForm = new MainForm(currentUser);
-                    mainForm.Show();
-                    this.Hide();
+                    MessageBox.Show(result.Message, "Đăng nhập thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
                 }
-                else
+
+                var currentUser = result.User;
+
+                // Nếu bị đánh dấu bắt buộc đổi mật khẩu (Admin mặc định / Cơ thủ mới / Admin reset)
+                if (currentUser.MustChangePassword)
                 {
-                    MessageBox.Show("Tên đăng nhập hoặc mật khẩu không chính xác!", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    using var pwdDlg = new ChangePasswordForm(currentUser, isForced: true);
+                    if (pwdDlg.ShowDialog(this) != DialogResult.OK)
+                    {
+                        MessageBox.Show(
+                            "Bạn cần đổi mật khẩu lần đầu để tiếp tục sử dụng hệ thống.",
+                            "Yêu cầu bảo mật", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                }
+
+                AuthSession.Login(currentUser);
+
+                var mainForm = new MainForm(currentUser);
+                mainForm.FormClosed += (_, _) =>
+                {
+                    AuthSession.Logout();
                     txtPassword.Clear();
-                    txtPassword.Focus();
-                }
+                    this.Show();
+                    txtUsername.Focus();
+                };
+
+                this.Hide();
+                mainForm.Show();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Đã xảy ra lỗi:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Lỗi kết nối đăng nhập: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
+                UseWaitCursor = false;
                 btnLogin.Enabled = true;
-                btnLogin.Text = "ĐĂNG NHẬP";
             }
         }
 

@@ -80,12 +80,16 @@ namespace PoolTournament.Forms
                 if (!_binding) await RunAsync(ReloadSelectedAsync);
             };
             _btnReload.Click += async (s, e) => await RunAsync(LoadAllAsync);
-            _btnAuto.Click += async (s, e) => await RunAsync(async () =>
+            _btnAuto.Click += async (s, e) =>
             {
-                var r = await TournamentService.AutoAssignTablesAsync(_tournament!.Id);
-                await ReloadSelectedAsync();
-                _lblInfo.Text = $"Đã xếp {r.Assigned} trận lên bàn, còn {r.Waiting} trận chờ.";
-            });
+                if (!AuthSession.EnsurePermission(AuthSession.CanUpdateMatchScore, "xếp bàn tự động", this)) return;
+                await RunAsync(async () =>
+                {
+                    var r = await TournamentService.AutoAssignTablesAsync(_tournament!.Id);
+                    await ReloadSelectedAsync();
+                    _lblInfo.Text = $"Đã xếp {r.Assigned} trận lên bàn, còn {r.Waiting} trận chờ.";
+                });
+            };
             _btnDraw.Click += (s, e) =>
             {
                 if (_tournament != null && TopLevelControl is MainForm main) main.OpenDraw(_tournament.Id);
@@ -98,19 +102,25 @@ namespace PoolTournament.Forms
 
             Load += async (s, e) =>
             {
-                // Mở dạng cửa sổ riêng thì không chuyển trang được
-                _btnDraw.Visible = _btnSchedule.Visible = !TopLevel;
+                ApplyPermissions();
                 await RunAsync(LoadAllAsync);
                 _loadedOnce = true;
             };
             VisibleChanged += async (s, e) =>
             {
+                if (Visible) ApplyPermissions();
                 if (Visible && _loadedOnce) await RunAsync(LoadAllAsync);
             };
         }
 
         public void RequestTournament(Guid id) => _requestedId = id;
 
+        private void ApplyPermissions()
+        {
+            _btnAuto.Visible = AuthSession.CanUpdateMatchScore;
+            _btnDraw.Visible = !TopLevel && AuthSession.CanManageDraw;
+            _btnSchedule.Visible = !TopLevel && AuthSession.CanViewSchedule;
+        }
         private static Button MakeButton(string text, int width)
         {
             var b = new Button
@@ -201,8 +211,9 @@ namespace PoolTournament.Forms
             else
             {
                 var real = knockout.Where(m => !TournamentService.IsBye(m)).ToList();
-                _lblInfo.Text = $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  " +
-                                "Bấm vào một trận để gán bàn hoặc nhập tỉ số.";
+                _lblInfo.Text = AuthSession.CanUpdateMatchScore
+    ? $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  Bấm vào một trận để gán bàn hoặc nhập tỉ số."
+    : $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  Chế độ chỉ xem ({AuthSession.RoleDisplayName}).";
             }
         }
 
@@ -210,7 +221,7 @@ namespace PoolTournament.Forms
         private async void OpenMatch(MatchModel match)
         {
             if (_tournament == null || TournamentService.IsBye(match)) return;
-
+            if (!AuthSession.CanUpdateMatchScore) return;
             bool wasCompleted = _tournament.Status == TournamentStatus.Completed;
 
             using var dlg = new Form

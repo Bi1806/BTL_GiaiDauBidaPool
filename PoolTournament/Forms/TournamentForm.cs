@@ -115,7 +115,17 @@ namespace PoolTournament
             InitializeComponent();
             BuildUi();
 
-            this.Load += async (s, e) => await RunAsync(LoadDataAsync);
+            this.Load += async (s, e) =>
+            {
+                bool canManage = AuthSession.CanManageTournaments;
+                btnAdd.Visible = canManage;
+                btnUpdate.Visible = canManage;
+                btnDelete.Visible = canManage;
+                btnAddPlayer.Visible = canManage;
+                btnRemovePlayer.Visible = canManage;
+
+                await RunAsync(LoadDataAsync);
+            };
         }
 
         private TournamentModel? CurrentTournament =>
@@ -1075,6 +1085,8 @@ namespace PoolTournament
         // ==========================================
         private async void BtnAdd_Click(object? sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
+
             if (!ValidateInputs(isUpdate: false)) return;
 
             await RunAsync(async () =>
@@ -1106,6 +1118,8 @@ namespace PoolTournament
 
         private async void BtnUpdate_Click(object? sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
+
             if (!_selectedId.HasValue)
             {
                 Warn("Vui lòng chọn giải đấu cần sửa từ danh sách!");
@@ -1194,6 +1208,8 @@ namespace PoolTournament
 
         private async void BtnDelete_Click(object? sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
+
             var tournament = CurrentTournament;
             if (tournament == null)
             {
@@ -1291,6 +1307,8 @@ namespace PoolTournament
 
         private async void BtnAddPlayer_Click(object? sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
+
             var tournament = CurrentTournament;
             if (tournament == null)
             {
@@ -1394,6 +1412,8 @@ namespace PoolTournament
 
         private async void BtnRemovePlayer_Click(object? sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
+
             var tournament = CurrentTournament;
             if (tournament == null) return;
 

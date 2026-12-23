@@ -33,7 +33,7 @@ namespace PoolTournament
         private sealed class NavItem
         {
             public NavItem(string text, IconKind icon) { Text = text; Icon = icon; }
-            public string Text { get; }
+            public string Text { get; set; }
             public IconKind Icon { get; }
             public bool Hover { get; set; }
             public int Pad { get; set; } = 16;
@@ -45,6 +45,13 @@ namespace PoolTournament
         private DashBell _bell = null!;
         private DashUserChip _userChip = null!;
         private ContextMenuStrip _userMenu = null!;
+
+        // Tài khoản và phân quyền
+        private Button _btnUsersNav = null!;
+        private ToolStripMenuItem _miManageUsers = null!;
+        private ToolStripSeparator _sepManageUsers = null!;
+        private Button[] _allowedNavButtons = Array.Empty<Button>();
+        private DashModuleCard[] _allowedModules = Array.Empty<DashModuleCard>();
 
         // Dashboard
         private BufferedPanel _dashboard = null!;
@@ -74,7 +81,16 @@ namespace PoolTournament
         public MainForm(User currentUser) : this()
         {
             _currentUser = currentUser;
+            AuthSession.Login(currentUser);
             ApplyUserInfo();
+            ApplyRolePermissions();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            LayoutNav();
+            LayoutDashboard();
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -136,6 +152,7 @@ namespace PoolTournament
                     matchesCountTask.Result
                 );
                 SetNotificationCount(_ongoingTournaments.Count);
+                await RefreshPendingUsersBadgeAsync();
             }
             catch (Exception ex)
             {
@@ -244,11 +261,18 @@ namespace PoolTournament
             StyleNavButton(btnTables, "Bàn đấu", IconKind.Table);
             StyleNavButton(btnStatistics, "Thống kê", IconKind.Stats);
 
+            _btnUsersNav = new Button { Name = "btnUsers", Visible = false };
+            pnlMenu.Controls.Add(_btnUsersNav);
+            StyleNavButton(_btnUsersNav, "Người dùng", IconKind.Players);
+            _btnUsersNav.Click += (_, _) => OpenUserManagement();
+
             _navButtons = new[]
             {
                 btnHome, btnTournament, btnPlayers, btnDraw,
-                btnBracket, btnSchedule, btnTables, btnStatistics
+                btnBracket, btnSchedule, btnTables, btnStatistics, _btnUsersNav
             };
+            // Chưa đăng nhập thì chỉ có Trang chủ
+            _allowedNavButtons = new[] { btnHome };
             _activeNavButton = btnHome;
 
             btnLogout.Visible = false;
@@ -296,13 +320,42 @@ namespace PoolTournament
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point)
             };
 
+            var info = new ToolStripMenuItem("Thông tin tài khoản");
+            info.Click += (_, _) =>
+            {
+                if (AuthSession.CurrentUser == null) return;
+                using var dlg = new AccountInfoForm(AuthSession.CurrentUser);
+                dlg.ShowDialog(this);
+            };
+
+            var changePassword = new ToolStripMenuItem("Đổi mật khẩu");
+            changePassword.Click += (_, _) =>
+            {
+                if (AuthSession.CurrentUser == null) return;
+                using var dlg = new ChangePasswordForm(AuthSession.CurrentUser);
+                dlg.ShowDialog(this);
+            };
+
+            _sepManageUsers = new ToolStripSeparator { Visible = false };
+            _miManageUsers = new ToolStripMenuItem("Quản lý người dùng")
+            {
+                ForeColor = UiPaint.Gold,
+                Visible = false
+            };
+            _miManageUsers.Click += (_, _) => OpenUserManagement();
+
             var logout = new ToolStripMenuItem("Đăng xuất")
             {
                 ForeColor = Color.FromArgb(255, 150, 140)
             };
             logout.Click += (_, _) => btnLogout_Click(this, EventArgs.Empty);
 
-            menu.Items.Add(logout);
+            menu.Items.AddRange(new ToolStripItem[]
+            {
+                info, changePassword,
+                _sepManageUsers, _miManageUsers,
+                new ToolStripSeparator(), logout
+            });
             return menu;
         }
 
@@ -364,7 +417,7 @@ namespace PoolTournament
             if (_navButtons.Length == 0 || _bell == null || _userChip == null) return;
 
             const int iconW = 20, gapIconText = 8, left = 16, h = 44;
-            var visibleButtons = _navButtons.Where(button => button.Visible).ToArray();
+            var visibleButtons = _allowedNavButtons;
             int n = visibleButtons.Length;
             if (n == 0) return;
             int top = (pnlMenu.ClientSize.Height - h) / 2;
@@ -489,7 +542,11 @@ namespace PoolTournament
                 new DashModuleCard(IconKind.Logout,   red,    "TÀI KHOẢN", "Đăng xuất",
                     "Kết thúc phiên làm việc và quay về màn hình đăng nhập.", () => btnLogout_Click(this, EventArgs.Empty), "ĐĂNG XUẤT  →")
             };
-            foreach (var card in _modules) _canvas.Controls.Add(card);
+            foreach (var card in _modules)
+            {
+                card.Visible = false;
+                _canvas.Controls.Add(card);
+            }
 
             _process = new DashProcessPanel();
             _canvas.Controls.Add(_process);
@@ -562,7 +619,7 @@ namespace PoolTournament
                 _lblModules.Location = new Point(pad + 2, y);
                 _lblModulesSub.Location = new Point(pad + 2, _lblModules.Bottom + 4);
                 y = _lblModulesSub.Bottom + 14;
-                var visibleModules = _modules.Where(module => module.Visible).ToArray();
+                var visibleModules = _allowedModules;
                 for (int i = 0; i < visibleModules.Length; i++)
                 {
                     int row = i / 4, col = i % 4;
@@ -615,6 +672,9 @@ namespace PoolTournament
 
         private void ShowFeaturePage<T>(Button navButton, Action<T>? prepare = null) where T : Form, new()
         {
+            // Chặn quyền tại một chỗ, áp dụng cho cả menu, thẻ Dashboard và các hàm Open...
+            if (!GuardFeature(typeof(T))) return;
+
             if (!_featurePages.TryGetValue(typeof(T), out var page) || page.IsDisposed)
             {
                 page = new T
@@ -661,9 +721,98 @@ namespace PoolTournament
 
         private void btnLogout_Click(object sender, EventArgs e)
         {
-            LoginForm loginForm = new LoginForm();
-            loginForm.Show();
-            this.Close();
+            if (MessageBox.Show(this, "Bạn có chắc muốn đăng xuất?", "Đăng xuất",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            AuthSession.Logout();
+            Close(); // LoginForm lắng nghe FormClosed để hiện lại
+        }
+
+        // =====================================================
+        // PHÂN QUYỀN & QUẢN LÝ NGƯỜI DÙNG
+        // =====================================================
+        private void ApplyRolePermissions()
+        {
+            var navRules = new (Button Button, bool Allowed)[]
+            {
+                (btnHome, true),
+                (btnTournament, AuthSession.CanManageTournaments),
+                (btnPlayers, AuthSession.CanManagePlayers),
+                (btnDraw, AuthSession.CanManageDraw),
+                (btnBracket, AuthSession.CanViewBracket),
+                (btnSchedule, AuthSession.CanViewSchedule),
+                (btnTables, AuthSession.CanViewTables),
+                (btnStatistics, AuthSession.CanViewStatistics),
+                (_btnUsersNav, AuthSession.CanManageUsers)
+            };
+            foreach (var rule in navRules) rule.Button.Visible = rule.Allowed;
+            _allowedNavButtons = navRules.Where(r => r.Allowed).Select(r => r.Button).ToArray();
+
+            // Thứ tự khớp với mảng _modules trong BuildHomeDashboard
+            bool[] moduleRules =
+            {
+                AuthSession.CanManageTournaments,
+                AuthSession.CanManagePlayers,
+                AuthSession.CanManageDraw,
+                AuthSession.CanViewSchedule,
+                AuthSession.CanViewBracket,
+                AuthSession.CanViewTables,
+                AuthSession.CanViewStatistics,
+                true // Đăng xuất
+            };
+            for (int i = 0; i < _modules.Length; i++) _modules[i].Visible = moduleRules[i];
+            _allowedModules = _modules.Where((_, i) => moduleRules[i]).ToArray();
+
+            _miManageUsers.Visible = AuthSession.CanManageUsers;
+            _sepManageUsers.Visible = AuthSession.CanManageUsers;
+
+            LayoutNav();
+            LayoutDashboard();
+        }
+
+        private static bool GuardFeature(Type page)
+        {
+            if (page == typeof(TournamentForm))
+                return AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu");
+            if (page == typeof(PlayerForm))
+                return AuthSession.EnsurePermission(AuthSession.CanManagePlayers, "quản lý cơ thủ");
+            if (page == typeof(DrawForm))
+                return AuthSession.EnsurePermission(AuthSession.CanManageDraw, "bốc thăm");
+            if (page == typeof(BracketForm))
+                return AuthSession.EnsurePermission(AuthSession.CanViewBracket, "xem bracket");
+            if (page == typeof(ScheduleForm))
+                return AuthSession.EnsurePermission(AuthSession.CanViewSchedule, "xem lịch thi đấu");
+            if (page == typeof(TableForm))
+                return AuthSession.EnsurePermission(AuthSession.CanViewTables, "xem bàn đấu");
+            if (page == typeof(StatisticsForm))
+                return AuthSession.EnsurePermission(AuthSession.CanViewStatistics, "xem thống kê");
+            if (page == typeof(UserManagementForm))
+                return AuthSession.EnsurePermission(AuthSession.CanManageUsers, "quản lý người dùng");
+            return AuthSession.IsAuthenticated;
+        }
+
+        private void OpenUserManagement() => ShowFeaturePage<UserManagementForm>(_btnUsersNav);
+
+        public async Task RefreshPendingUsersBadgeAsync()
+        {
+            if (!AuthSession.IsAdmin || IsDisposed) return;
+            try
+            {
+                int pending = await AuthService.GetPendingUsersCountAsync();
+                if (IsDisposed) return;
+
+                _miManageUsers.Text = pending > 0
+                    ? $"Quản lý người dùng ({pending} chờ duyệt)"
+                    : "Quản lý người dùng";
+                ((NavItem)_btnUsersNav.Tag!).Text = pending > 0 ? $"Người dùng ({pending})" : "Người dùng";
+                LayoutNav();
+            }
+            catch (Exception ex)
+            {
+                // Số chờ duyệt chỉ là thông tin phụ, không chặn Dashboard
+                System.Diagnostics.Debug.WriteLine($"Không đếm được tài khoản chờ duyệt: {ex.Message}");
+            }
         }
     }
 

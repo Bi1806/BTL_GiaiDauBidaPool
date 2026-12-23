@@ -1,11 +1,12 @@
-﻿using System;
+﻿using PoolTournament.Models;
+using PoolTournament.Services;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
-using PoolTournament.Models;
 
 namespace PoolTournament
 {
@@ -204,7 +205,7 @@ namespace PoolTournament
             btnRegister.FlatAppearance.MouseOverBackColor = AccentGoldHover;
             btnRegister.FlatAppearance.MouseDownBackColor = AccentGoldPress;
             btnRegister.SizeChanged += (s, e) => ApplyRoundedRegion(btnRegister, 10);
-            btnRegister.Click += BtnRegister_Click;
+            btnRegister.Click += btnRegister_Click;
             AddRow(tlpCard, btnRegister);
 
             // 4. Nút Quay lại (AutoSize để không bị cắt chữ theo DPI)
@@ -461,152 +462,50 @@ namespace PoolTournament
         // ==========================================
         // XỬ LÝ ĐĂNG KÝ VỚI SUPABASE
         // ==========================================
-        private async void BtnRegister_Click(object? sender, EventArgs e)
+        private async void btnRegister_Click(object sender, EventArgs e)
         {
             string fullName = txtFullName.Text.Trim();
             string username = txtUsername.Text.Trim();
             string email = txtEmail.Text.Trim();
             string password = txtPassword.Text;
-            string confirmPassword = txtConfirmPassword.Text;
+            string confirm = txtConfirmPassword.Text;
 
-            if (string.IsNullOrWhiteSpace(fullName) || fullName.Length < 2 || fullName.Length > 100)
+            if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(username) ||
+                string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
             {
-                MessageBox.Show("Họ và tên phải từ 2 đến 100 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtFullName.Focus();
-                return;
-            }
-            foreach (char c in fullName)
-            {
-                if (char.IsDigit(c))
-                {
-                    MessageBox.Show("Họ và tên không được chứa số!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtFullName.Focus();
-                    return;
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(username) || username.Length < 4 || username.Length > 50)
-            {
-                MessageBox.Show("Tên đăng nhập phải từ 4 đến 50 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtUsername.Focus();
-                return;
-            }
-            foreach (char c in username)
-            {
-                if (!char.IsLetterOrDigit(c) && c != '_')
-                {
-                    MessageBox.Show("Tên đăng nhập chỉ được chứa chữ cái, số và dấu gạch dưới (_)!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtUsername.Focus();
-                    return;
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(email) || email.Length > 100)
-            {
-                MessageBox.Show("Vui lòng nhập email hợp lệ!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtEmail.Focus();
-                return;
-            }
-            try
-            {
-                var mail = new System.Net.Mail.MailAddress(email);
-                if (mail.Address != email) throw new Exception();
-            }
-            catch
-            {
-                MessageBox.Show("Email không đúng định dạng (ví dụ: example@gmail.com)!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtEmail.Focus();
+                MessageBox.Show("Vui lòng nhập đầy đủ thông tin!", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(password) || password.Length < 6 || password.Length > 100)
+            if (password != confirm)
             {
-                MessageBox.Show("Mật khẩu phải từ 6 đến 100 ký tự!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtPassword.Focus();
-                return;
-            }
-            bool hasLetter = false, hasNumber = false;
-            foreach (char c in password)
-            {
-                if (char.IsLetter(c)) hasLetter = true;
-                if (char.IsDigit(c)) hasNumber = true;
-            }
-            if (!hasLetter || !hasNumber)
-            {
-                MessageBox.Show("Mật khẩu phải chứa ít nhất một chữ cái và một chữ số!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtPassword.Focus();
-                return;
-            }
-
-            if (password != confirmPassword)
-            {
-                MessageBox.Show("Mật khẩu xác nhận không khớp!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtConfirmPassword.Clear();
-                txtConfirmPassword.Focus();
+                MessageBox.Show("Mật khẩu xác nhận không khớp!", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             btnRegister.Enabled = false;
-            btnRegister.Text = "ĐANG XỬ LÝ...";
-
+            UseWaitCursor = true;
             try
             {
-                var client = SupabaseClient.Instance;
-                if (client == null)
+                var result = await AuthService.RegisterRefereeAsync(fullName, username, email, password);
+                if (!result.Success)
                 {
-                    await SupabaseClient.InitializeAsync();
-                    client = SupabaseClient.Instance;
-                }
-                if (client == null)
-                    throw new InvalidOperationException("Không thể khởi tạo kết nối Supabase.");
-
-                var checkUserResp = await client
-                    .From<RegisterUser>()
-                    .Where(x => x.Username == username)
-                    .Get();
-
-                if (checkUserResp.Models.Count > 0)
-                {
-                    MessageBox.Show("Tên đăng nhập đã tồn tại!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtUsername.Focus();
+                    MessageBox.Show(result.Message, "Không thể đăng ký", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
-                var checkEmailResp = await client
-                    .From<RegisterUser>()
-                    .Where(x => x.Email == email)
-                    .Get();
-
-                if (checkEmailResp.Models.Count > 0)
-                {
-                    MessageBox.Show("Email này đã được sử dụng!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtEmail.Focus();
-                    return;
-                }
-
-                var newUser = new RegisterUser
-                {
-                    Id = Guid.NewGuid().ToString(),
-                    Username = username,
-                    PasswordHash = HashPassword(password),
-                    FullName = fullName,
-                    Email = email,
-                    Role = "referee"
-                };
-
-                await client.From<RegisterUser>().Insert(newUser);
-
-                MessageBox.Show("Đăng ký thành công!", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(result.Message, "Đăng ký thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                this.DialogResult = DialogResult.OK;
                 this.Close();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Không thể tạo tài khoản trên Supabase!\n\nLỗi: " + ex.Message, "Lỗi cơ sở dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Lỗi đăng ký: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
+                UseWaitCursor = false;
                 btnRegister.Enabled = true;
-                btnRegister.Text = "ĐĂNG KÝ";
             }
         }
 

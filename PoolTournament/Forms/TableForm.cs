@@ -46,6 +46,7 @@ namespace PoolTournament.Forms
 
             Load += async (s, e) =>
             {
+                _btnAdd.Visible = AuthSession.CanManageTables;
                 await RunAsync(LoadDataAsync);
                 _loadedOnce = true;
             };
@@ -53,6 +54,7 @@ namespace PoolTournament.Forms
             // Trang được giữ lại khi chuyển menu -> tải lại để thấy trận vừa được xếp bàn từ trang Bốc thăm
             VisibleChanged += async (s, e) =>
             {
+                _btnAdd.Visible = AuthSession.CanManageTables;
                 if (Visible && _loadedOnce) await RunAsync(LoadDataAsync);
             };
 
@@ -758,7 +760,26 @@ namespace PoolTournament.Forms
             int btnY = 212;
             int innerW = width - 24;
 
-            if (!t.IsActive)
+            bool canOperate = AuthSession.CanUpdateMatchScore;
+            bool canManage = AuthSession.CanManageTables;
+            // Bàn bảo trì / ngừng hoạt động chỉ có nút quản lý, nên người không phải Admin chỉ được xem
+            bool hasMatchAction = t.IsActive && t.Status != TableStatus.Maintenance;
+
+            if (!canOperate || (!canManage && !hasMatchAction))
+            {
+                card.Controls.Add(new Label
+                {
+                    Text = "Chế độ chỉ xem",
+                    ForeColor = PoolTableTheme.TextMuted,
+                    BackColor = Color.Transparent,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Italic),
+                    Location = new Point(12, btnY),
+                    Size = new Size(innerW, 32),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    TextAlign = ContentAlignment.MiddleCenter
+                });
+            }
+            else if (!t.IsActive)
             {
                 var btnDetail = PoolTableTheme.MakeBtn("👁 Chi tiết", innerW, 32, UiPaint.CardBorder, UiPaint.TextMain);
                 btnDetail.Location = new Point(12, btnY);
@@ -777,35 +798,45 @@ namespace PoolTournament.Forms
             else if (t.Status == TableStatus.InUse)
             {
                 const int wCam = 40;
-                int wLeft = (innerW - wCam - 16) * 58 / 100;
-                int wRight = innerW - wCam - 16 - wLeft;
 
-                var btnScore = PoolTableTheme.MakeBtn("📊 Cập nhật tỷ số", wLeft, 32, UiPaint.Accent, Color.White);
+                var btnScore = PoolTableTheme.MakeBtn("📊 Cập nhật tỷ số", innerW, 32, UiPaint.Accent, Color.White);
                 btnScore.Location = new Point(12, btnY);
                 btnScore.Click += async (s, e) => await OpenUpdateScoreAsync(overview);
+                card.Controls.Add(btnScore);
 
-                var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, UiPaint.CardBorder, UiPaint.TextMain);
-                btnDetail.Location = new Point(12 + wLeft + 8, btnY);
-                btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
+                // Nút Chi tiết chỉ dành cho người được quản lý bàn
+                Button? btnDetail = null;
+                if (canManage)
+                {
+                    btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", 80, 32, UiPaint.CardBorder, UiPaint.TextMain);
+                    btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
+                    card.Controls.Add(btnDetail);
+                }
 
                 var btnCamera = PoolTableTheme.MakeBtn("📹", wCam, 32, UiPaint.CardBorder, UiPaint.TextMain);
-                btnCamera.Location = new Point(12 + innerW - wCam, btnY);
                 btnCamera.Click += async (s, e) => await OpenCameraAsync(overview);
+                card.Controls.Add(btnCamera);
 
-                card.SizeChanged += (s, e) =>
+                // Chia lại bề rộng theo số nút đang có
+                void LayoutButtons()
                 {
                     int iw = card.Width - 24;
-                    int wl = (iw - wCam - 16) * 58 / 100;
-                    int wr = iw - wCam - 16 - wl;
-                    btnScore.Width = wl;
-                    btnDetail.Left = 12 + wl + 8;
-                    btnDetail.Width = wr;
-                    btnCamera.Left = 12 + iw - wCam;
-                };
+                    btnCamera.Location = new Point(12 + iw - wCam, btnY);
 
-                card.Controls.Add(btnScore);
-                card.Controls.Add(btnDetail);
-                card.Controls.Add(btnCamera);
+                    if (btnDetail == null)
+                    {
+                        btnScore.Width = iw - wCam - 8;
+                        return;
+                    }
+
+                    int wl = (iw - wCam - 16) * 58 / 100;
+                    btnScore.Width = wl;
+                    btnDetail.Location = new Point(12 + wl + 8, btnY);
+                    btnDetail.Width = iw - wCam - 16 - wl;
+                }
+
+                LayoutButtons();
+                card.SizeChanged += (s, e) => LayoutButtons();
             }
             else
             {
@@ -816,22 +847,31 @@ namespace PoolTournament.Forms
                 btnAssign.Location = new Point(12, btnY);
                 btnAssign.Click += async (s, e) => await OpenAssignDialogAsync(overview.Table);
 
-                var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, UiPaint.CardBorder, UiPaint.TextMain);
-                btnDetail.Location = new Point(12 + wLeft + 8, btnY);
-                btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
-
-                card.SizeChanged += (s, e) =>
-                {
-                    int iw = card.Width - 24;
-                    int wl = (iw - 8) * 58 / 100;
-                    int wr = iw - 8 - wl;
-                    btnAssign.Width = wl;
-                    btnDetail.Left = 12 + wl + 8;
-                    btnDetail.Width = wr;
-                };
-
                 card.Controls.Add(btnAssign);
-                card.Controls.Add(btnDetail);
+
+                if (canManage)
+                {
+                    var btnDetail = PoolTableTheme.MakeBtn("ⓘ Chi tiết", wRight, 32, UiPaint.CardBorder, UiPaint.TextMain);
+                    btnDetail.Location = new Point(12 + wLeft + 8, btnY);
+                    btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
+
+                    card.SizeChanged += (s, e) =>
+                    {
+                        int iw = card.Width - 24;
+                        int wl = (iw - 8) * 58 / 100;
+                        int wr = iw - 8 - wl;
+                        btnAssign.Width = wl;
+                        btnDetail.Left = 12 + wl + 8;
+                        btnDetail.Width = wr;
+                    };
+
+                    card.Controls.Add(btnDetail);
+                }
+                else
+                {
+                    btnAssign.Width = innerW;
+                    btnAssign.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                }
             }
 
             return card;
@@ -842,6 +882,8 @@ namespace PoolTournament.Forms
         // ==========================================
         private async Task OpenAddDialogAsync()
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTables, "quản lý bàn đấu", this)) return;
+
             int nextOrder = _allOverviews.Count == 0 ? 1 : _allOverviews.Max(o => o.Table.SortOrder) + 1;
             using var dlg = new TableEditDialog(null, nextOrder);
             if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK && dlg.Changed)
@@ -853,6 +895,8 @@ namespace PoolTournament.Forms
 
         private async Task OpenDetailDialogAsync(TableOverview overview)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageTables, "quản lý bàn đấu", this)) return;
+
             using var dlg = new TableEditDialog(overview, overview.Table.SortOrder);
             if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK && dlg.Changed)
             {
@@ -863,6 +907,8 @@ namespace PoolTournament.Forms
 
         private async Task OpenAssignDialogAsync(TournamentTable table)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanUpdateMatchScore, "điều hành bàn đấu", this)) return;
+
             using var dlg = new AssignMatchDialog(table);
             if (dlg.ShowDialog(this.FindForm() ?? this) == DialogResult.OK)
             {
@@ -873,6 +919,8 @@ namespace PoolTournament.Forms
 
         private async Task OpenUpdateScoreAsync(TableOverview overview)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanUpdateMatchScore, "điều hành bàn đấu", this)) return;
+
             if (overview.CurrentMatch == null)
             {
                 MessageBox.Show(
@@ -896,8 +944,11 @@ namespace PoolTournament.Forms
                     _ = main.RefreshDashboardDataAsync();
             }
         }
+
         private async Task OpenCameraAsync(TableOverview overview)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanUpdateMatchScore, "điều hành bàn đấu", this)) return;
+
             if (overview.CurrentMatch == null)
             {
                 MessageBox.Show("Bàn này chưa có thông tin trận đấu.", "Thông báo");

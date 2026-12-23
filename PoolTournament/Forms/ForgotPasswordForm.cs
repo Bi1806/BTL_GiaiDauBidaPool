@@ -1,12 +1,11 @@
 ﻿using PoolTournament.Models;
+using PoolTournament.Services;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -34,6 +33,7 @@ namespace PoolTournament.Forms
         private System.Windows.Forms.Timer otpTimer = null!;
         private int remainingSeconds = 300; // 5 phút
         private Button btnBack = null!;
+        private string? _targetUserId;
 
         public ForgotPasswordForm()
         {
@@ -561,20 +561,26 @@ namespace PoolTournament.Forms
                 if (client == null)
                     throw new InvalidOperationException("Không thể khởi tạo kết nối Supabase.");
 
-                var response = await client
-                    .From<RegisterUser>()
-                    .Where(x => x.Email == email)
-                    .Get();
+                _targetUserId = null;
+                var user = await AuthService.FindByEmailAsync(email);
 
-                if (response.Models.Count == 0)
+                bool isBlocked = user != null &&
+                    (user.Status == UserStatus.Locked || user.Status == UserStatus.Rejected);
+
+                if (user == null || isBlocked)
                 {
-                    MessageBox.Show("Email này chưa được đăng ký trong hệ thống!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    string message = user == null
+                        ? "Email này chưa được đăng ký trong hệ thống!"
+                        : "Tài khoản đã bị khóa hoặc bị từ chối, không thể đặt lại mật khẩu!";
+                    MessageBox.Show(message, "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     SetButtonEnabled(btnSendOTP, true);
                     btnSendOTP.Text = "GỬI MÃ OTP";
                     txtEmail.Focus();
                     txtEmail.SelectAll();
                     return;
                 }
+
+                _targetUserId = user.Id;
 
                 string otp = Random.Shared.Next(100000, 999999).ToString();
                 otpStore[email] = (otp, DateTime.Now.AddMinutes(5));
@@ -726,13 +732,7 @@ namespace PoolTournament.Forms
                 if (client == null)
                     throw new InvalidOperationException("Không thể khởi tạo kết nối Supabase.");
 
-                string newHashedPassword = HashPassword(newPass);
-
-                await client
-                    .From<RegisterUser>()
-                    .Where(x => x.Email == email)
-                    .Set(x => x.PasswordHash, newHashedPassword)
-                    .Update();
+                await AuthService.ResetPasswordByOtpAsync(_targetUserId!, newPass);
 
                 otpStore.Remove(email);
 
@@ -744,18 +744,6 @@ namespace PoolTournament.Forms
                 MessageBox.Show("Không thể cập nhật mật khẩu mới!\n\nLỗi: " + ex.Message, "Lỗi cơ sở dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 SetButtonEnabled(btnResetPassword, true, AccentEmerald, Color.White);
                 btnResetPassword.Text = "ĐỔI MẬT KHẨU";
-            }
-        }
-
-        private string HashPassword(string rawData)
-        {
-            using (SHA256 sha256Hash = SHA256.Create())
-            {
-                byte[] bytes = sha256Hash.ComputeHash(Encoding.UTF8.GetBytes(rawData));
-                StringBuilder builder = new StringBuilder();
-                for (int i = 0; i < bytes.Length; i++)
-                    builder.Append(bytes[i].ToString("x2"));
-                return builder.ToString();
             }
         }
 

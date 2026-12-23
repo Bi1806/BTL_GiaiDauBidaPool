@@ -713,7 +713,13 @@ namespace PoolTournament
 
         private async void PlayerForm_Load(object? sender, EventArgs e)
         {
+            if (AuthSession.IsAdmin)
+                await AuthService.SyncMissingPlayerAccountsAsync();
             ApplySplitterRatio();
+            bool canManage = AuthSession.CanManagePlayers;
+            gbPlayerInfo.Enabled = canManage;
+            btnAdd.Visible = btnUpdate.Visible = btnDelete.Visible = btnClear.Visible = btnChooseAvatar.Visible = canManage;
+
             try
             {
                 if (SupabaseClient.Instance == null)
@@ -1307,29 +1313,78 @@ namespace PoolTournament
 
         private async void BtnAdd_Click(object sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManagePlayers, "thêm cơ thủ", this)) return;
             if (!ValidateInputs(ignorePlayerId: null)) return;
+
+            string fullName = txtFullName.Text.Trim();
+            string phone = txtPhone.Text.Trim();
+            string email = txtEmail.Text.Trim().ToLowerInvariant();
+            string rankLevel = cbRankLevel.SelectedItem!.ToString()!;
+            string status = cbStatus.SelectedItem?.ToString() ?? "active";
 
             SetActionsEnabled(false);
             try
             {
+                // Kiểm tra trùng Gmail trong bảng users trước khi tạo cơ thủ
+                if (await AuthService.IsEmailTakenInUsersAsync(email))
+                {
+                    MessageBox.Show(
+                        $"Email \"{email}\" đã tồn tại trong danh sách tài khoản hệ thống.\nVui lòng dùng Gmail khác cho cơ thủ này!",
+                        "Trùng Gmail tài khoản",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    txtEmail.Focus();
+                    txtEmail.SelectAll();
+                    return;
+                }
+
                 string avatarUrl = await UploadAvatarToSupabaseAsync(_selectedLocalImagePath);
                 var newPlayer = new PlayerModel
                 {
-                    FullName = txtFullName.Text.Trim(),
-                    Phone = txtPhone.Text.Trim(),
-                    Email = txtEmail.Text.Trim().ToLowerInvariant(),
-                    RankLevel = cbRankLevel.SelectedItem!.ToString()!,
-                    Status = cbStatus.SelectedItem?.ToString() ?? "active",
+                    FullName = fullName,
+                    Phone = phone,
+                    Email = email,
+                    RankLevel = rankLevel,
+                    Status = status,
                     AvatarUrl = avatarUrl,
                     CreatedAt = DateTime.UtcNow
                 };
 
                 var inserted = await SupabaseClient.Instance.From<PlayerModel>().Insert(newPlayer);
-                Guid? createdId = inserted.Model?.Id;
+                Guid? createdId = inserted.Models.FirstOrDefault()?.Id ?? inserted.Model?.Id;
 
-                MessageBox.Show("Thêm cơ thủ mới thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (!createdId.HasValue)
+                    throw new InvalidOperationException("Không lấy được mã cơ thủ sau khi thêm.");
+
+                // Tự động tạo tài khoản đăng nhập cho Cơ thủ (Gmail + mật khẩu ban đầu = SĐT)
+                try
+                {
+                    await AuthService.CreatePlayerAccountAsync(createdId.Value, fullName, email, phone, status);
+                }
+                catch (Exception accEx)
+                {
+                    // Rollback cơ thủ vừa tạo nếu tạo tài khoản thất bại để tránh dữ liệu mồ côi
+                    try
+                    {
+                        await SupabaseClient.Instance.From<PlayerModel>()
+                            .Where(x => x.Id == createdId.Value)
+                            .Delete();
+                    }
+                    catch { }
+
+                    throw new InvalidOperationException($"Không thể tạo tài khoản cho cơ thủ: {accEx.Message}", accEx);
+                }
+
+                MessageBox.Show(
+                    $"Thêm cơ thủ và tạo tài khoản thành công!\n\n" +
+                    $"• Tên đăng nhập (Gmail): {email}\n" +
+                    $"• Mật khẩu ban đầu (SĐT): {phone}\n" +
+                    $"• Vai trò: Cơ thủ (bắt buộc đổi mật khẩu ở lần đăng nhập đầu tiên).",
+                    "Thông báo",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
                 await LoadPlayerDataAsync(createdId);
-                if (!createdId.HasValue) ClearForm();
                 NotifyDashboardChanged();
             }
             catch (Exception ex)
@@ -1344,6 +1399,7 @@ namespace PoolTournament
 
         private async void BtnUpdate_Click(object sender, EventArgs e)
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManagePlayers, "cập nhật cơ thủ", this)) return;
             if (!_selectedPlayerId.HasValue)
             {
                 MessageBox.Show("Vui lòng chọn cơ thủ cần cập nhật từ danh sách!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1356,23 +1412,45 @@ namespace PoolTournament
             }
             if (!ValidateInputs(ignorePlayerId: _selectedPlayerId.Value)) return;
 
+            Guid targetId = _selectedPlayerId.Value;
+            string fullName = txtFullName.Text.Trim();
+            string phone = txtPhone.Text.Trim();
+            string email = txtEmail.Text.Trim().ToLowerInvariant();
+            string rankLevel = cbRankLevel.SelectedItem!.ToString()!;
+            string status = cbStatus.SelectedItem?.ToString() ?? "active";
+
             SetActionsEnabled(false);
             try
             {
-                Guid targetId = _selectedPlayerId.Value;
+                // Kiểm tra trùng Gmail với tài khoản người khác
+                if (await AuthService.IsEmailTakenInUsersAsync(email, ignorePlayerId: targetId))
+                {
+                    MessageBox.Show(
+                        $"Email \"{email}\" đã được dùng bởi một tài khoản khác!",
+                        "Trùng Gmail tài khoản",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    txtEmail.Focus();
+                    txtEmail.SelectAll();
+                    return;
+                }
+
                 string avatarUrl = await UploadAvatarToSupabaseAsync(_selectedLocalImagePath);
 
                 await SupabaseClient.Instance.From<PlayerModel>()
                     .Where(x => x.Id == targetId)
-                    .Set(x => x.FullName, txtFullName.Text.Trim())
-                    .Set(x => x.Phone, txtPhone.Text.Trim())
-                    .Set(x => x.Email, txtEmail.Text.Trim().ToLowerInvariant())
-                    .Set(x => x.RankLevel, cbRankLevel.SelectedItem!.ToString()!)
-                    .Set(x => x.Status, cbStatus.SelectedItem?.ToString() ?? "active")
+                    .Set(x => x.FullName, fullName)
+                    .Set(x => x.Phone, phone)
+                    .Set(x => x.Email, email)
+                    .Set(x => x.RankLevel, rankLevel)
+                    .Set(x => x.Status, status)
                     .Set(x => x.AvatarUrl, avatarUrl)
                     .Update();
 
-                MessageBox.Show("Cập nhật thông tin cơ thủ thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                // Đồng bộ tên, Gmail và trạng thái khóa/mở sang tài khoản đăng nhập của cơ thủ
+                await AuthService.SyncPlayerAccountAsync(targetId, fullName, email, phone, status);
+
+                MessageBox.Show("Cập nhật thông tin cơ thủ & đồng bộ tài khoản thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await LoadPlayerDataAsync(targetId);
                 NotifyDashboardChanged();
             }
@@ -1388,7 +1466,8 @@ namespace PoolTournament
 
         private async void BtnDelete_Click(object sender, EventArgs e)
         {
-            // Lấy đúng các dòng đang được tô chọn trên bảng
+            if (!AuthSession.EnsurePermission(AuthSession.CanManagePlayers, "xóa cơ thủ", this)) return;
+
             var targets = dgvPlayers.SelectedRows
                 .Cast<DataGridViewRow>()
                 .OrderBy(r => r.Index)
@@ -1406,7 +1485,7 @@ namespace PoolTournament
             if (targets.Count > 10) names += $"\n... và {targets.Count - 10} cơ thủ khác";
 
             var confirm = MessageBox.Show(
-                $"Bạn có chắc muốn xóa {targets.Count} cơ thủ khỏi hệ thống?\n\n{names}\n\nThao tác này không thể hoàn tác.",
+                $"Bạn có chắc muốn xóa {targets.Count} cơ thủ (kèm tài khoản đăng nhập liên kết)?\n\n{names}\n\nThao tác này không thể hoàn tác.",
                 "Xác nhận xóa",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
@@ -1419,7 +1498,6 @@ namespace PoolTournament
                 int deleted = 0;
                 var failed = new List<string>();
 
-                // Xóa từng người để một người bị vướng không làm hỏng cả lượt xóa
                 foreach (var (targetId, name) in targets)
                 {
                     try
@@ -1428,6 +1506,8 @@ namespace PoolTournament
                             .From<PlayerModel>()
                             .Where(x => x.Id == targetId)
                             .Delete();
+
+                        await AuthService.DeletePlayerAccountAsync(targetId);
                         deleted++;
                     }
                     catch (Exception ex)
@@ -1443,7 +1523,7 @@ namespace PoolTournament
                 {
                     msg += "\n\nKhông xóa được:\n" + string.Join("\n", failed.Take(10));
                     if (failed.Count > 10) msg += $"\n... và {failed.Count - 10} cơ thủ khác";
-                    msg += "\n\nVới cơ thủ đã từng tham gia giải, hãy chuyển Trạng thái sang \"inactive\" thay vì xóa.";
+                    msg += "\n\nVới cơ thủ đã từng tham gia giải, hãy chuyển Trạng thái sang \"inactive\" để khóa tài khoản thay vì xóa.";
                 }
 
                 MessageBox.Show(msg, "Kết quả xóa", MessageBoxButtons.OK,

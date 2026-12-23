@@ -11,6 +11,7 @@ namespace PoolTournament.Forms
         private readonly DateTimePicker _dtDate = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yyyy HH:mm", ShowUpDown = false, Width = 160 };
         private readonly NumericUpDown _nudMinutes = new() { Minimum = 15, Maximum = 300, Value = TournamentService.DefaultMatchMinutes, Width = 65 };
         private readonly ComboBox _cboTable = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+        private readonly Button _btnScore = UiTheme.MakeButton("Nhập tỉ số", 105, 34, UiPaint.Accent, Color.White);
         private readonly Button _btnReload = UiTheme.MakeButton("Tải lại", 82, 34, UiTheme.InputBg, Color.White);
         private readonly Button _btnAuto = UiTheme.MakeButton("Tự động xếp lịch", 140, 34, UiTheme.Gold, Color.Black);
         private readonly Button _btnSave = UiTheme.MakeButton("Lưu lịch", 92, 34, Color.FromArgb(40, 120, 70), Color.White);
@@ -91,8 +92,15 @@ namespace PoolTournament.Forms
             BuildUi();
             WireEvents();
 
-            Load += async (_, _) => await ReloadAsync();
-            VisibleChanged += async (_, _) => { if (Visible && !_busy) await ReloadAsync(); };
+            Load += async (_, _) => { ApplyPermissions(); await ReloadAsync(); };
+            VisibleChanged += async (_, _) =>
+            {
+                if (Visible)
+                {
+                    ApplyPermissions();
+                    if (!_busy) await ReloadAsync();
+                }
+            };
             _refreshTimer.Tick += (_, _) => { if (Visible && !_busy) ApplyFilters(); };
             _refreshTimer.Start();
         }
@@ -108,7 +116,7 @@ namespace PoolTournament.Forms
 
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 235));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 345));
             var title = new Label
             {
                 Dock = DockStyle.Fill,
@@ -118,7 +126,7 @@ namespace PoolTournament.Forms
                 AutoSize = false
             };
             var headerBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
-            headerBtns.Controls.AddRange(new Control[] { _btnConfig, _btnExport });
+            headerBtns.Controls.AddRange(new Control[] { _btnScore, _btnConfig, _btnExport });
             header.Controls.Add(title, 0, 0);
             header.Controls.Add(headerBtns, 1, 0);
 
@@ -219,7 +227,7 @@ namespace PoolTournament.Forms
             _btnClear.Click += async (_, _) => await ClearAsync();
             _btnAuto.Click += async (_, _) => await AutoAsync();
             _btnConfig.Click += async (_, _) => await OpenConfigAsync();
-
+            _btnScore.Click += async (_, _) => await OpenScoreForSelectedAsync();
             // Tìm kiếm & bộ lọc
             _txtSearch.TextChanged += (_, _) => ApplyFilters();
             _txtMatchNo.TextChanged += (_, _) => ApplyFilters();
@@ -253,7 +261,22 @@ namespace PoolTournament.Forms
             _exportMenu.Items.Add("Xuất HTML (in / chia sẻ)", null, (_, _) => ExportAsync("html"));
             _exportMenu.Items.Add("Xuất ICS (Google / Outlook Calendar)", null, (_, _) => ExportAsync("ics"));
         }
+        private void ApplyPermissions()
+        {
+            bool canSchedule = AuthSession.CanManageSchedule;
+            bool canScore = AuthSession.CanUpdateMatchScore;
 
+            _btnAuto.Visible = canSchedule;
+            _btnSave.Visible = canSchedule;
+            _btnClear.Visible = canSchedule;
+            _btnConfig.Visible = canSchedule;
+            _dtDate.Enabled = canSchedule;
+            _nudMinutes.Enabled = canSchedule;
+            _cboTable.Enabled = canSchedule;
+
+            _btnScore.Visible = canScore;
+            _btnExport.Visible = AuthSession.IsAdmin || AuthSession.IsReferee;
+        }
         private DataGridView ActiveGrid() => _tabs.SelectedIndex switch
         {
             1 => _gridRecent,
@@ -458,8 +481,8 @@ namespace PoolTournament.Forms
 
             var baseRows = _rows.Where(r => MatchesFilters(r)).ToList();
             _rowsAll = baseRows;
-            _rowsRecent = baseRows.Where(r => MatchesFilters(r, ignoreDate: true) && IsRecent(r, now, recentFrom)).ToList();
-            _rowsUpcoming = baseRows.Where(r => MatchesFilters(r, ignoreDate: true) && IsUpcoming(r, now, upcomingTo)).ToList();
+            _rowsRecent = _rows.Where(r => MatchesFilters(r, ignoreDate: true) && IsRecent(r, now, recentFrom)).ToList();
+            _rowsUpcoming = _rows.Where(r => MatchesFilters(r, ignoreDate: true) && IsUpcoming(r, now, upcomingTo)).ToList();
 
             _lblAllHint.Text = $"Toàn bộ trận theo bộ lọc hiện tại: {_rowsAll.Count} trận.";
             _lblRecentHint.Text = $"Cửa sổ {recentFrom:dd/MM HH:mm} → {now:dd/MM HH:mm} | Đã diễn ra trong 5h & Đang diễn ra: {_rowsRecent.Count} trận.";
@@ -525,7 +548,7 @@ namespace PoolTournament.Forms
                 _btnConfig.Enabled = false;
                 return;
             }
-            _btnConfig.Enabled = true;
+            _btnConfig.Enabled = AuthSession.CanManageSchedule;
             try
             {
                 var cfg = await TournamentService.GetScheduleConfigAsync(tourId.Value);
@@ -544,6 +567,7 @@ namespace PoolTournament.Forms
 
         private async Task OpenConfigAsync()
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageSchedule, "chỉnh sửa lịch thi đấu", this)) return;
             var tourId = SelectedTournamentId();
             if (!tourId.HasValue)
             {
@@ -578,14 +602,32 @@ namespace PoolTournament.Forms
         private void SyncSelectionToEditor()
         {
             var row = SelectedRow();
-            if (row == null) { _selectedMatchId = null; return; }
+            if (row == null)
+            {
+                _selectedMatchId = null;
+                _dtDate.Enabled = false;
+                _nudMinutes.Enabled = false;
+                _cboTable.Enabled = false;
+                _btnSave.Enabled = false;
+                _btnClear.Enabled = false;
+                _btnScore.Enabled = false;
+                return;
+            }
+
             _selectedMatchId = row.Match.Id;
-            bool editable = row.Match.Status != MatchStatus.Ongoing && row.Match.Status != MatchStatus.Completed;
+            bool editable = AuthSession.CanManageSchedule
+                && row.Match.Status != MatchStatus.Ongoing
+                && row.Match.Status != MatchStatus.Completed;
             _dtDate.Enabled = editable;
             _nudMinutes.Enabled = editable;
             _cboTable.Enabled = editable;
             _btnSave.Enabled = editable;
             _btnClear.Enabled = editable;
+            _btnScore.Enabled = AuthSession.CanUpdateMatchScore
+                && row.Match.Player1Id.HasValue
+                && row.Match.Player2Id.HasValue
+                && !TournamentService.IsBye(row.Match);
+
             if (row.Match.ScheduledTime.HasValue)
                 _dtDate.Value = row.Match.ScheduledTime.Value.ToLocalTime();
             _nudMinutes.Value = Math.Clamp(row.Match.EstimatedMinutes > 0 ? row.Match.EstimatedMinutes : TournamentService.DefaultMatchMinutes, 15, 300);
@@ -601,6 +643,7 @@ namespace PoolTournament.Forms
 
         private async Task SaveAsync()
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageSchedule, "xếp lịch thi đấu", this)) return;
             var row = SelectedRow();
             if (row == null) { MessageBox.Show(this, "Chọn một trận để xếp lịch."); return; }
             try
@@ -639,6 +682,7 @@ namespace PoolTournament.Forms
 
         private async Task ClearAsync()
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageSchedule, "bỏ lịch thi đấu", this)) return;
             var row = SelectedRow();
             if (row == null) { MessageBox.Show(this, "Chọn một trận để bỏ lịch."); return; }
             try
@@ -655,9 +699,66 @@ namespace PoolTournament.Forms
             }
             finally { SyncSelectionToEditor(); }
         }
+        private async Task OpenScoreForSelectedAsync()
+        {
+            if (!AuthSession.EnsurePermission(AuthSession.CanUpdateMatchScore, "nhập tỉ số trận đấu", this)) return;
+            var row = SelectedRow();
+            try
+            {
+                if (row == null)
+            {
+                MessageBox.Show(this, "Vui lòng chọn một trận đấu trước.", "Nhập tỉ số");
+                return;
+            }
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Nhập tỉ số", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            if (SupabaseClient.Instance == null) await SupabaseClient.InitializeAsync();
+            var tour = await TournamentService.GetTournamentAsync(row.Match.TournamentId);
+            if (tour == null || tour.Status != TournamentStatus.Ongoing)
+            {
+                MessageBox.Show(this, "Chỉ nhập tỉ số được khi giải đấu đang diễn ra.", "Nhập tỉ số",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
 
+            var players = (await SupabaseClient.Instance!.From<PlayerModel>().Get()).Models.ToDictionary(p => p.Id);
+            var tables = (await SupabaseClient.Instance!.From<TournamentTable>().Get()).Models
+                .OrderBy(t => t.SortOrder).ThenBy(t => t.TableName).ToList();
+
+            using var dlg = new Form
+            {
+                Text = $"{row.RoundDisplay} · Trận #{row.Match.MatchNumber}",
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(860, 200),
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = UiTheme.DarkBg,
+                ForeColor = Color.White,
+                Font = Font
+            };
+
+            async Task RunDlg(Func<Task> action)
+            {
+                dlg.Enabled = false;
+                try { await action(); dlg.DialogResult = DialogResult.OK; }
+                catch (Exception ex) { MessageBox.Show(dlg, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                finally { dlg.Enabled = true; }
+            }
+
+            var board = new MatchBoard(
+                (matchId, tableId) => RunDlg(() => TournamentService.AssignTableAsync(matchId, tableId)),
+                (matchId, s1, s2) => RunDlg(() => TournamentService.UpdateMatchResultAsync(matchId, s1, s2)));
+            board.Dock = DockStyle.Fill;
+            dlg.Controls.Add(board);
+            board.SetData(new List<MatchModel> { row.Match }, players, new Dictionary<Guid, string>(), tables, true);
+
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+                await LoadRowsAsync();
+        }
         private async Task AutoAsync()
         {
+            if (!AuthSession.EnsurePermission(AuthSession.CanManageSchedule, "tự động xếp lịch", this)) return;
             var tourId = SelectedTournamentId();
             if (!tourId.HasValue)
             {
@@ -691,13 +792,14 @@ namespace PoolTournament.Forms
             {
                 MessageBox.Show(this, ex.Message, "Tự động xếp lịch", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            finally { _btnAuto.Enabled = true; }
+            finally { _btnAuto.Enabled = AuthSession.CanManageSchedule; }
         }
 
         private void ExportAsync(string format)
         {
             try
             {
+                if (!AuthSession.EnsurePermission(AuthSession.IsAdmin || AuthSession.IsReferee, "xuất lịch thi đấu", this)) return;
                 var rows = ActiveGrid() == _gridAll ? _rowsAll :
                            ActiveGrid() == _gridRecent ? _rowsRecent : _rowsUpcoming;
                 if (rows.Count == 0)
