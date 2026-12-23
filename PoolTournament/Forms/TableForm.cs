@@ -776,8 +776,9 @@ namespace PoolTournament.Forms
             }
             else if (t.Status == TableStatus.InUse)
             {
-                int wLeft = (innerW - 8) * 58 / 100;
-                int wRight = innerW - 8 - wLeft;
+                const int wCam = 40;
+                int wLeft = (innerW - wCam - 16) * 58 / 100;
+                int wRight = innerW - wCam - 16 - wLeft;
 
                 var btnScore = PoolTableTheme.MakeBtn("📊 Cập nhật tỷ số", wLeft, 32, UiPaint.Accent, Color.White);
                 btnScore.Location = new Point(12, btnY);
@@ -787,18 +788,24 @@ namespace PoolTournament.Forms
                 btnDetail.Location = new Point(12 + wLeft + 8, btnY);
                 btnDetail.Click += async (s, e) => await OpenDetailDialogAsync(overview);
 
+                var btnCamera = PoolTableTheme.MakeBtn("📹", wCam, 32, UiPaint.CardBorder, UiPaint.TextMain);
+                btnCamera.Location = new Point(12 + innerW - wCam, btnY);
+                btnCamera.Click += async (s, e) => await OpenCameraAsync(overview);
+
                 card.SizeChanged += (s, e) =>
                 {
                     int iw = card.Width - 24;
-                    int wl = (iw - 8) * 58 / 100;
-                    int wr = iw - 8 - wl;
+                    int wl = (iw - wCam - 16) * 58 / 100;
+                    int wr = iw - wCam - 16 - wl;
                     btnScore.Width = wl;
                     btnDetail.Left = 12 + wl + 8;
                     btnDetail.Width = wr;
+                    btnCamera.Left = 12 + iw - wCam;
                 };
 
                 card.Controls.Add(btnScore);
                 card.Controls.Add(btnDetail);
+                card.Controls.Add(btnCamera);
             }
             else
             {
@@ -888,6 +895,19 @@ namespace PoolTournament.Forms
                 if (TopLevelControl is MainForm main)
                     _ = main.RefreshDashboardDataAsync();
             }
+        }
+        private async Task OpenCameraAsync(TableOverview overview)
+        {
+            if (overview.CurrentMatch == null)
+            {
+                MessageBox.Show("Bàn này chưa có thông tin trận đấu.", "Thông báo");
+                return;
+            }
+
+            using (var f = new TableCameraForm(overview))
+                f.ShowDialog(this.FindForm() ?? this);
+
+            await RunAsync(LoadDataAsync); // cập nhật lại card sau khi đóng camera
         }
 
         // ==========================================
