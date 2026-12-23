@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using PoolTournament.Models;
 using PoolTournament.Services;
@@ -9,59 +11,82 @@ namespace PoolTournament.Forms
 {
     public class TableCameraForm : Form
     {
-        private class Ball { public float X, Y, Vx, Vy; public Color Color; }
-
         private class Canvas : Panel
         {
             public Canvas() { DoubleBuffered = true; ResizeRedraw = true; }
         }
 
-        // Bàn được tính theo tọa độ ảo 1000 x 500, khi vẽ mới co giãn
-        private const float W = 1000, H = 500, R = 13;
-
         private readonly Canvas canvas = new Canvas { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 18, 22) };
         private readonly System.Windows.Forms.Timer frameTimer = new System.Windows.Forms.Timer { Interval = 33 };
         private readonly System.Windows.Forms.Timer syncTimer = new System.Windows.Forms.Timer { Interval = 3000 };
-        private readonly Random rnd = new Random();
-        private readonly Ball[] balls = new Ball[10];
+        private readonly TableAnimation animation = new TableAnimation();
+
+        private readonly Button btnScore = new Button();
+        private readonly Label lblMode = new Label();
 
         private TableOverview overview;
+        private readonly Guid tableId;
         private readonly string tableName;
         private readonly int raceTo;
+        private bool _readOnly;
         private string player1 = "", player2 = "";
         private int score1, score2;
         private bool loading, updating, ended;
 
-        public TableCameraForm(TableOverview overview, int raceTo = 0)
+        public TableCameraForm(TableOverview overview, int raceTo = 0, bool readOnly = false)
         {
             this.overview = overview;
             this.raceTo = raceTo;
+            tableId = overview.Table.Id;
             tableName = overview.Table.TableName ?? "";
+
+            bool canEverEdit = AuthSession.IsAdmin || IsCurrentUserReferee();
+            _readOnly = readOnly || !canEverEdit;
+
             Apply(overview);
 
-            Text = "Camera - " + tableName;
             ClientSize = new Size(1000, 650);
             MinimumSize = new Size(800, 550);
             StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(18, 18, 22);
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(4) };
-            var btnScore = new Button { Text = "Cập nhật tỷ số", AutoSize = true };
+            var bar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 46,
+                Padding = new Padding(10, 7, 10, 7),
+                BackColor = Color.FromArgb(14, 29, 59),
+                WrapContents = false
+            };
+
+            btnScore.Text = "Cập nhật tỷ số";
+            btnScore.AutoSize = true;
+            btnScore.Height = 30;
+            btnScore.Padding = new Padding(10, 2, 10, 2);
+            btnScore.Margin = new Padding(0, 0, 12, 0);
+            btnScore.FlatStyle = FlatStyle.Flat;
+            btnScore.FlatAppearance.BorderSize = 0;
+            btnScore.BackColor = Color.FromArgb(59, 130, 246);
+            btnScore.ForeColor = Color.White;
+            btnScore.Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold);
+            btnScore.Cursor = Cursors.Hand;
             btnScore.Click += async (s, e) => await UpdateScoreAsync();
+
+            lblMode.AutoSize = true;
+            lblMode.Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold);
+            lblMode.Margin = new Padding(0, 6, 0, 0);
+
             bar.Controls.Add(btnScore);
+            bar.Controls.Add(lblMode);
 
             Controls.Add(canvas); // Fill phải được Add trước
             Controls.Add(bar);
 
-            for (int i = 0; i < balls.Length; i++)
-            {
-                Color[] colors = { Color.White, Color.Gold, Color.RoyalBlue, Color.Red, Color.Purple,
-                                   Color.Orange, Color.Green, Color.Maroon, Color.Black, Color.Khaki };
-                balls[i] = new Ball { X = 100 + i * 85, Y = 100 + rnd.Next(300), Color = colors[i] };
-                Kick(balls[i]);
-            }
+            UpdateModeUi();
 
+            Load += async (s, e) => await CheckInitialPermissionAsync();
             canvas.Paint += (s, e) => Render(e.Graphics);
-            frameTimer.Tick += (s, e) => { Step(); canvas.Invalidate(); };
+            frameTimer.Tick += (s, e) => { animation.Step(); canvas.Invalidate(); };
             syncTimer.Tick += async (s, e) => await ReloadAsync();
             frameTimer.Start();
             syncTimer.Start();
@@ -72,6 +97,132 @@ namespace PoolTournament.Forms
             frameTimer.Dispose();
             syncTimer.Dispose();
             base.OnFormClosed(e);
+        }
+
+        private static bool IsCurrentUserReferee() =>
+            AuthSession.CurrentUser != null &&
+            UserRole.Normalize(AuthSession.CurrentUser.Role) == UserRole.Referee;
+
+        private static Guid? TryParseCurrentUserId() =>
+            Guid.TryParse(AuthSession.CurrentUser?.Id, out Guid id) ? id : null;
+
+        private void UpdateTitle(string? syncError = null)
+        {
+            string title = "Camera - " + tableName + (_readOnly ? " (Chỉ xem)" : "");
+            if (!string.IsNullOrWhiteSpace(syncError))
+                title += " (mất đồng bộ: " + syncError + ")";
+            Text = title;
+        }
+
+        private void UpdateModeUi()
+        {
+            btnScore.Visible = !_readOnly;
+            btnScore.Enabled = !_readOnly && !updating && !ended && overview.CurrentMatch != null;
+
+            if (_readOnly)
+            {
+                lblMode.Text = "👁 Chế độ chỉ xem — Bạn không được phân công trực bàn này";
+                lblMode.ForeColor = Color.FromArgb(251, 191, 36);
+            }
+            else if (ended)
+            {
+                lblMode.Text = "Trận đã kết thúc — Không thể chỉnh sửa tỷ số";
+                lblMode.ForeColor = Color.FromArgb(148, 163, 184);
+            }
+            else
+            {
+                lblMode.Text = "⚖ Bạn có quyền cập nhật tỷ số bàn này";
+                lblMode.ForeColor = Color.FromArgb(110, 231, 183);
+            }
+
+            UpdateTitle();
+        }
+
+        // Phòng trường hợp form được mở trực tiếp từ chỗ khác mà chưa truyền readOnly
+        private async Task CheckInitialPermissionAsync()
+        {
+            if (_readOnly || AuthSession.IsAdmin || ended) return;
+
+            Guid? myId = TryParseCurrentUserId();
+            try
+            {
+                Guid? latestRefId = await TableRefereeService.GetAssignedRefereeIdAsync(tableId);
+                if (!myId.HasValue || latestRefId != myId.Value)
+                {
+                    if (!IsDisposed) { _readOnly = true; UpdateModeUi(); }
+                    return;
+                }
+
+                var conflict = await TableRefereeService.GetTournamentConflictAsync(tableId, myId.Value);
+                if (conflict != null && !IsDisposed)
+                {
+                    _readOnly = true;
+                    UpdateModeUi();
+                }
+            }
+            catch
+            {
+                // Vẫn kiểm tra chặt lại khi bấm Cập nhật tỷ số
+            }
+        }
+
+        private async Task<bool> VerifyStillCanEditAsync()
+        {
+            if (_readOnly) return false;
+            if (AuthSession.IsAdmin) return true;
+
+            Guid? myId = TryParseCurrentUserId();
+            if (!IsCurrentUserReferee() || !myId.HasValue)
+            {
+                _readOnly = true;
+                UpdateModeUi();
+                MessageBox.Show(
+                    "Bạn không có quyền chỉnh sửa tỷ số bàn này.",
+                    "Chế độ chỉ xem", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            try
+            {
+                Guid? latestRefId = await TableRefereeService.GetAssignedRefereeIdAsync(tableId);
+                if (IsDisposed) return false;
+
+                if (latestRefId != myId.Value)
+                {
+                    _readOnly = true;
+                    UpdateModeUi();
+                    MessageBox.Show(
+                        $"Bạn không còn được phân công trực \"{tableName}\". Camera đã chuyển sang chế độ chỉ xem.",
+                        "Đã thu hồi quyền", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+
+                var conflict = await TableRefereeService.GetTournamentConflictAsync(tableId, myId.Value);
+                if (IsDisposed) return false;
+
+                if (conflict != null)
+                {
+                    _readOnly = true;
+                    UpdateModeUi();
+                    MessageBox.Show(
+                        $"Bạn đang có tên trong giải \"{conflict.TournamentTitle}\" nên không được sửa tỷ số bàn \"{tableName}\".\n" +
+                        "Camera đã chuyển sang chế độ chỉ xem.",
+                        "Xung đột trọng tài - giải đấu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                {
+                    MessageBox.Show(
+                        $"Không kiểm tra được quyền phân công / giải đấu hiện tại: {ex.Message}",
+                        "Không thể cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                return false;
+            }
         }
 
         private void Apply(TableOverview latest)
@@ -93,22 +244,53 @@ namespace PoolTournament.Forms
             try
             {
                 var all = await TableService.GetTablesOverviewAsync();
-                var latest = all.FirstOrDefault(o => o.Table.TableName == tableName);
-                if (latest != null && !IsDisposed) Apply(latest);
+                var latest = all.FirstOrDefault(o => o.Table.Id == tableId || o.Table.TableName == tableName);
+                if (latest != null && !IsDisposed)
+                    Apply(latest);
+
+                // Nếu Admin gỡ/đổi trọng tài khi camera đang mở -> tự hạ xuống chỉ xem
+                if (!_readOnly && !AuthSession.IsAdmin && !ended && !IsDisposed)
+                {
+                    Guid? myId = TryParseCurrentUserId();
+                    try
+                    {
+                        Guid? latestRefId = await TableRefereeService.GetAssignedRefereeIdAsync(tableId);
+                        if (!myId.HasValue || latestRefId != myId.Value)
+                        {
+                            _readOnly = true;
+                        }
+                        else if (await TableRefereeService.GetTournamentConflictAsync(tableId, myId.Value) != null)
+                        {
+                            _readOnly = true;
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!IsDisposed)
+                    UpdateModeUi();
             }
             catch (Exception ex)
             {
-                if (!IsDisposed) Text = "Camera - " + tableName + " (mất đồng bộ: " + ex.Message + ")";
+                if (!IsDisposed)
+                    UpdateTitle(ex.Message);
             }
-            finally { loading = false; }
+            finally
+            {
+                loading = false;
+            }
         }
 
         private async Task UpdateScoreAsync()
         {
-            if (updating || ended || overview.CurrentMatch == null) return;
+            if (_readOnly || updating || ended || overview.CurrentMatch == null) return;
             updating = true;
+            btnScore.Enabled = false;
             try
             {
+                if (!await VerifyStillCanEditAsync() || IsDisposed)
+                    return;
+
                 using var dlg = new UpdateScoreDialog(tableName, overview.CurrentMatch);
                 dlg.ShowDialog(this);
                 if (dlg.Changed)
@@ -116,56 +298,28 @@ namespace PoolTournament.Forms
                     score1 = dlg.FinalScore1;
                     score2 = dlg.FinalScore2;
                     ended = dlg.Finished;
+
+                    if (dlg.Finished)
+                    {
+                        try { await TableRefereeService.ClearRefereeAsync(tableId); } catch { }
+                    }
                 }
             }
-            finally { updating = false; }
-            await ReloadAsync();
-        }
-
-        private void Kick(Ball b)
-        {
-            b.Vx = (float)(rnd.NextDouble() * 10 - 5);
-            b.Vy = (float)(rnd.NextDouble() * 10 - 5);
-        }
-
-        private void Step()
-        {
-            bool moving = false;
-            foreach (var b in balls)
+            finally
             {
-                b.X += b.Vx; b.Y += b.Vy;
-                b.Vx *= 0.99f; b.Vy *= 0.99f;
-                if (b.X < R) { b.X = R; b.Vx = Math.Abs(b.Vx); }
-                if (b.X > W - R) { b.X = W - R; b.Vx = -Math.Abs(b.Vx); }
-                if (b.Y < R) { b.Y = R; b.Vy = Math.Abs(b.Vy); }
-                if (b.Y > H - R) { b.Y = H - R; b.Vy = -Math.Abs(b.Vy); }
-                if (Math.Abs(b.Vx) + Math.Abs(b.Vy) > 0.2f) moving = true;
+                updating = false;
+                if (!IsDisposed) UpdateModeUi();
             }
 
-            // Va chạm đàn hồi giữa các bi cùng khối lượng
-            for (int i = 0; i < balls.Length; i++)
-                for (int j = i + 1; j < balls.Length; j++)
-                {
-                    Ball a = balls[i], b = balls[j];
-                    float dx = b.X - a.X, dy = b.Y - a.Y;
-                    float d = (float)Math.Sqrt(dx * dx + dy * dy);
-                    if (d <= 0 || d >= 2 * R) continue;
-                    float nx = dx / d, ny = dy / d, push = (2 * R - d) / 2;
-                    a.X -= nx * push; a.Y -= ny * push;
-                    b.X += nx * push; b.Y += ny * push;
-                    float p = (a.Vx - b.Vx) * nx + (a.Vy - b.Vy) * ny;
-                    if (p <= 0) continue;
-                    a.Vx -= p * nx; a.Vy -= p * ny;
-                    b.Vx += p * nx; b.Vy += p * ny;
-                }
-
-            if (!moving) Kick(balls[0]); // các bi dừng thì đánh bi trắng tiếp
+            if (!IsDisposed)
+                await ReloadAsync();
         }
 
         private void Render(Graphics g)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int cw = canvas.Width, ch = canvas.Height;
+            const float W = TableAnimation.W, H = TableAnimation.H;
             float scale = Math.Min((cw - 80) / W, (ch - 180) / H);
             if (scale <= 0) return;
 
@@ -183,12 +337,7 @@ namespace PoolTournament.Forms
                 foreach (float y in new[] { 0f, H })
                     g.FillEllipse(Brushes.Black, x - 22, y - 22, 44, 44);
 
-            foreach (var b in balls)
-            {
-                using (var brush = new SolidBrush(b.Color))
-                    g.FillEllipse(brush, b.X - R, b.Y - R, 2 * R, 2 * R);
-                g.FillEllipse(Brushes.WhiteSmoke, b.X - 7, b.Y - 8, 6, 6); // điểm phản sáng
-            }
+            animation.Draw(g);
             g.Restore(state);
 
             using (var big = new Font("Segoe UI", 22, FontStyle.Bold))
@@ -202,7 +351,8 @@ namespace PoolTournament.Forms
             })
             {
                 if (DateTime.Now.Millisecond < 600) g.FillEllipse(Brushes.Red, 16, 17, 12, 12);
-                g.DrawString("LIVE  |  " + tableName, mid, Brushes.White, 34, 12);
+                string liveText = "LIVE  |  " + tableName + (_readOnly ? "  •  CHỈ XEM" : "");
+                g.DrawString(liveText, mid, Brushes.White, 34, 12);
                 g.DrawString(DateTime.Now.ToString("HH:mm:ss"), mid, Brushes.White, cw - 100, 12);
 
                 // Bảng điểm kiểu truyền hình

@@ -737,18 +737,29 @@ namespace PoolTournament
         }
 
         // Tự động đồng bộ lại dữ liệu bốc thăm & tỉ số mới nhất mỗi khi chuyển từ DrawForm quay lại PlayerForm
+        // Tự động đồng bộ lại danh sách cơ thủ (trạng thái active/inactive) và dữ liệu giải mỗi khi quay lại PlayerForm
         private async void PlayerForm_VisibleChanged(object? sender, EventArgs e)
         {
             if (!Visible || !_loadedOnce || SupabaseClient.Instance == null) return;
             try
             {
-                await LoadAllTournamentsCacheAsync();
-                if (_selectedPlayerId.HasValue)
+                Guid? keepPlayerId = _selectedPlayerId;
+                Guid? keepTourId = _selectedTournamentId;
+
+                await Task.WhenAll(
+                    LoadPlayerDataAsync(keepPlayerId),
+                    LoadAllTournamentsCacheAsync());
+
+                if (keepPlayerId.HasValue)
                 {
+                    var refreshed = _allPlayersCache.FirstOrDefault(p => p.Id == keepPlayerId.Value);
+                    if (refreshed != null)
+                        cbStatus.SelectedItem = refreshed.Status ?? "active";
+
                     _selectionCts?.Cancel();
                     _selectionCts?.Dispose();
                     _selectionCts = new CancellationTokenSource();
-                    await LoadPlayerTournamentsAsync(_selectedPlayerId.Value, _selectionCts.Token, _selectedTournamentId);
+                    await LoadPlayerTournamentsAsync(keepPlayerId.Value, _selectionCts.Token, keepTourId);
                 }
             }
             catch { }
@@ -1435,6 +1446,23 @@ namespace PoolTournament
                     return;
                 }
 
+                // Kiểm tra nếu cơ thủ này hiện đang giữ vai trò Trọng tài
+                string? oldEmail = _allPlayersCache.FirstOrDefault(p => p.Id == targetId)?.Email;
+                var linkedUser = await PlayerRoleSyncService.FindUserByPlayerAsync(targetId, oldEmail ?? email);
+                bool isCurrentlyReferee = linkedUser != null && UserRole.Normalize(linkedUser.Role) == UserRole.Referee;
+
+                if (isCurrentlyReferee && !string.Equals(status, "inactive", StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show(
+                        "Tài khoản này hiện đang giữ vai trò Trọng tài nên trạng thái cơ thủ phải giữ là \"inactive\".\n" +
+                        "Nếu muốn kích hoạt lại cơ thủ, hãy chuyển vai trò về Cơ thủ trong mục Quản lý người dùng.",
+                        "Đang giữ vai trò Trọng tài",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    cbStatus.SelectedItem = "inactive";
+                    return;
+                }
+
                 string avatarUrl = await UploadAvatarToSupabaseAsync(_selectedLocalImagePath);
 
                 await SupabaseClient.Instance.From<PlayerModel>()
@@ -1447,10 +1475,22 @@ namespace PoolTournament
                     .Set(x => x.AvatarUrl, avatarUrl)
                     .Update();
 
-                // Đồng bộ tên, Gmail và trạng thái khóa/mở sang tài khoản đăng nhập của cơ thủ
-                await AuthService.SyncPlayerAccountAsync(targetId, fullName, email, phone, status);
+                if (isCurrentlyReferee)
+                {
+                    // Không gọi SyncPlayerAccountAsync với "inactive" để tránh khóa nhầm tài khoản Trọng tài đang hoạt động
+                    MessageBox.Show(
+                        "Đã cập nhật hồ sơ cơ thủ (trạng thái giữ nguyên \"inactive\").\n" +
+                        "Tài khoản đăng nhập Trọng tài vẫn giữ nguyên hoạt động.",
+                        "Thông báo",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                else
+                {
+                    await AuthService.SyncPlayerAccountAsync(targetId, fullName, email, phone, status);
+                    MessageBox.Show("Cập nhật thông tin cơ thủ & đồng bộ tài khoản thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
 
-                MessageBox.Show("Cập nhật thông tin cơ thủ & đồng bộ tài khoản thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await LoadPlayerDataAsync(targetId);
                 NotifyDashboardChanged();
             }
@@ -1502,6 +1542,14 @@ namespace PoolTournament
                 {
                     try
                     {
+                        string? playerEmail = _allPlayersCache.FirstOrDefault(p => p.Id == targetId)?.Email;
+                        var linkedUser = await PlayerRoleSyncService.FindUserByPlayerAsync(targetId, playerEmail);
+                        if (linkedUser != null && UserRole.Normalize(linkedUser.Role) == UserRole.Referee)
+                        {
+                            failed.Add($"• {name}: đang giữ vai trò Trọng tài (hãy đổi vai trò ở Quản lý người dùng trước khi xóa)");
+                            continue;
+                        }
+
                         await SupabaseClient.Instance
                             .From<PlayerModel>()
                             .Where(x => x.Id == targetId)

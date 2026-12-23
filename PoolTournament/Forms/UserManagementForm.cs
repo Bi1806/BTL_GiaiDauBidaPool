@@ -480,28 +480,128 @@ namespace PoolTournament.Forms
         {
             if (_selectedUser == null) return;
             var target = _selectedUser;
+            string oldRole = UserRole.Normalize(target.Role);
             string newRole = (cboAssignRole.SelectedItem as FilterItem)?.Value ?? UserRole.Player;
 
-            if (UserRole.Normalize(target.Role) == newRole)
+            if (oldRole == newRole)
             {
                 MessageBox.Show("Tài khoản này đang giữ đúng vai trò đã chọn.",
                     "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            var confirm = MessageBox.Show(
-                $"Đổi vai trò của \"{target.FullName}\" sang {UserRole.Display(newRole)}?",
-                "Xác nhận đổi vai trò",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (confirm != DialogResult.Yes) return;
-
+            bool reloadAfter = false;
             SetBusy(true);
             try
             {
+                PlayerModel? linkedPlayer = await PlayerRoleSyncService.FindLinkedPlayerAsync(target);
+
+                // 1. Chặn: không nằm trong danh sách cơ thủ (players) thì không được làm Cơ thủ
+                if (newRole == UserRole.Player && linkedPlayer == null)
+                {
+                    string who = oldRole == UserRole.Referee ? "Trọng tài" : "Tài khoản";
+                    MessageBox.Show(
+                        $"{who} \"{target.FullName}\" ({target.Username}) không có trong danh sách cơ thủ (players) nên không thể chuyển sang vai trò Cơ thủ.",
+                        "Không thể chuyển vai trò",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // 2. Nếu rời vai trò Trọng tài -> kiểm tra phân công bàn
+                List<TableRefereeRow> assignedTables = new();
+                if (oldRole == UserRole.Referee && Guid.TryParse(target.Id, out Guid refUid))
+                {
+                    try
+                    {
+                        var allTables = await TableRefereeService.GetAllTableRowsAsync();
+                        assignedTables = allTables
+                            .Where(t => t.AssignedRefereeId.HasValue && t.AssignedRefereeId.Value == refUid)
+                            .ToList();
+                    }
+                    catch
+                    {
+                        // Bỏ qua nếu chưa chạy SQL thêm cột assigned_referee_id
+                    }
+
+                    if (assignedTables.Any(t => string.Equals(t.Status, TableStatus.InUse, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        MessageBox.Show(
+                            $"Trọng tài \"{target.FullName}\" hiện đang trực một bàn đang thi đấu.\nVui lòng gỡ phân công ở màn hình Bàn đấu hoặc chờ hết trận trước khi đổi vai trò.",
+                            "Đang trực bàn thi đấu",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+
+                // 3. Xác định trạng thái cơ thủ cần đồng bộ
+                string? targetPlayerStatus = null;
+                string? oldPlayerStatus = linkedPlayer?.Status;
+                string extraNote = "";
+
+                if (oldRole == UserRole.Player && newRole == UserRole.Referee)
+                {
+                    if (linkedPlayer != null)
+                    {
+                        targetPlayerStatus = "inactive";
+                        extraNote = $"\n• Hồ sơ cơ thủ \"{linkedPlayer.FullName}\" sẽ chuyển sang trạng thái: inactive.";
+                    }
+                    else
+                    {
+                        extraNote = "\n• Lưu ý: Không tìm thấy hồ sơ tương ứng trong danh sách cơ thủ.";
+                    }
+                }
+                else if (oldRole == UserRole.Referee && newRole == UserRole.Player && linkedPlayer != null)
+                {
+                    targetPlayerStatus = "active";
+                    extraNote = $"\n• Hồ sơ cơ thủ \"{linkedPlayer.FullName}\" sẽ được kích hoạt lại: active.";
+                }
+
+                if (assignedTables.Count > 0)
+                    extraNote += "\n• Phân công trọng tài ở bàn trống sẽ tự động được gỡ bỏ.";
+
+                if (UserStatus.Normalize(target.Status) == UserStatus.Locked)
+                    extraNote += "\n• Lưu ý: Tài khoản đăng nhập hiện đang Bị khóa (cần Mở khóa riêng nếu muốn đăng nhập).";
+
+                var confirm = MessageBox.Show(
+                    $"Đổi vai trò của \"{target.FullName}\" từ {UserRole.Display(oldRole)} sang {UserRole.Display(newRole)}?{extraNote}",
+                    "Xác nhận đổi vai trò",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return;
+
+                // 4. Đổi vai trò trong bảng users
                 await AuthService.UpdateUserRoleAsync(target.Id, newRole);
-                UsersChanged?.Invoke(this, EventArgs.Empty);
-                await LoadUsersAsync(target.Id);
+
+                // 5. Đồng bộ trạng thái sang bảng players (có hoàn tác vai trò nếu lỗi)
+                if (linkedPlayer != null && targetPlayerStatus != null &&
+                    !string.Equals(oldPlayerStatus, targetPlayerStatus, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        await PlayerRoleSyncService.UpdatePlayerStatusAsync(linkedPlayer.Id, targetPlayerStatus);
+                    }
+                    catch (Exception syncEx)
+                    {
+                        try { await AuthService.UpdateUserRoleAsync(target.Id, oldRole); } catch { }
+                        throw new InvalidOperationException(
+                            $"Không thể cập nhật trạng thái cơ thủ (đã hoàn tác vai trò): {syncEx.Message}", syncEx);
+                    }
+                }
+
+                // 6. Gỡ phân công ở các bàn trống nếu vừa rời vai trò Trọng tài
+                foreach (var t in assignedTables)
+                {
+                    try { await TableRefereeService.ClearRefereeAsync(t.Id); } catch { }
+                }
+
+                string resultMsg = $"Đã đổi vai trò của \"{target.FullName}\" sang {UserRole.Display(newRole)}.";
+                if (linkedPlayer != null && targetPlayerStatus != null)
+                    resultMsg += $"\nTrạng thái cơ thủ đã chuyển thành \"{targetPlayerStatus}\".";
+
+                MessageBox.Show(resultMsg, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                reloadAfter = true;
             }
             catch (Exception ex)
             {
@@ -510,6 +610,13 @@ namespace PoolTournament.Forms
             finally
             {
                 SetBusy(false);
+            }
+
+            // Phải gọi ngoài khối SetBusy(true) để LoadUsersAsync không bị chặn bởi _isBusy
+            if (reloadAfter)
+            {
+                UsersChanged?.Invoke(this, EventArgs.Empty);
+                await LoadUsersAsync(target.Id);
             }
         }
 

@@ -248,24 +248,48 @@ namespace PoolTournament.Services
 
         // Đồng bộ tài khoản Cơ thủ khi sửa hồ sơ ở PlayerForm
         public static async Task SyncPlayerAccountAsync(
-    Guid playerId,
-    string fullName,
-    string email,
-    string phone,
-    string playerStatus)
+            Guid playerId,
+            string fullName,
+            string email,
+            string phone,
+            string playerStatus)
         {
             if (!AuthSession.IsAdmin) return;
 
             var users = await GetAllUsersAsync();
-            var linked = users.FirstOrDefault(u => u.PlayerId == playerId);
-
             string cleanEmail = email.Trim().ToLowerInvariant();
             string cleanPhone = phone.Trim();
+
+            var linked = users.FirstOrDefault(u => u.PlayerId == playerId)
+                ?? users.FirstOrDefault(u =>
+                    !u.PlayerId.HasValue &&
+                    !string.IsNullOrWhiteSpace(cleanEmail) &&
+                    string.Equals(u.Email?.Trim(), cleanEmail, StringComparison.OrdinalIgnoreCase));
 
             if (linked == null)
             {
                 if (!string.IsNullOrWhiteSpace(cleanEmail) && !string.IsNullOrWhiteSpace(cleanPhone))
                     await CreatePlayerAccountAsync(playerId, fullName, cleanEmail, cleanPhone, playerStatus);
+                return;
+            }
+
+            string linkedRole = UserRole.Normalize(linked.Role);
+            Guid? linkedPid = playerId;
+
+            // Nếu tài khoản đang giữ vai trò Trọng tài hoặc Admin:
+            // KHÔNG khóa theo players.status="inactive", KHÔNG đổi Username, KHÔNG ghi đè mật khẩu
+            if (linkedRole == UserRole.Referee || linkedRole == UserRole.Admin)
+            {
+                string targetEmail = string.IsNullOrWhiteSpace(cleanEmail)
+                    ? (linked.Email ?? string.Empty)
+                    : cleanEmail;
+
+                await Db.From<User>()
+                    .Where(u => u.Id == linked.Id)
+                    .Set(u => u.FullName, fullName.Trim())
+                    .Set(u => u.Email, targetEmail)
+                    .Set(u => u.PlayerId, linkedPid)
+                    .Update();
                 return;
             }
 
@@ -281,6 +305,7 @@ namespace PoolTournament.Services
                     .Set(u => u.Email, cleanEmail)
                     .Set(u => u.Username, cleanEmail)
                     .Set(u => u.Status, mappedStatus)
+                    .Set(u => u.PlayerId, linkedPid)
                     .Set(u => u.PasswordHash, PasswordHasher.Hash(cleanPhone))
                     .Update();
             }
@@ -292,6 +317,7 @@ namespace PoolTournament.Services
                     .Set(u => u.Email, cleanEmail)
                     .Set(u => u.Username, cleanEmail)
                     .Set(u => u.Status, mappedStatus)
+                    .Set(u => u.PlayerId, linkedPid)
                     .Update();
             }
         }
@@ -339,6 +365,12 @@ namespace PoolTournament.Services
             var linked = users.FirstOrDefault(u => u.PlayerId == playerId);
             if (linked == null) return;
 
+            string role = UserRole.Normalize(linked.Role);
+            if (role == UserRole.Referee || role == UserRole.Admin)
+                throw new InvalidOperationException(
+                    $"Không thể xóa tài khoản \"{linked.Username}\" vì đang giữ vai trò {UserRole.Display(role)}. " +
+                    "Hãy đổi vai trò ở mục Quản lý người dùng trước.");
+
             await Db.From<User>()
                 .Where(u => u.Id == linked.Id)
                 .Delete();
@@ -369,11 +401,85 @@ namespace PoolTournament.Services
             if (AuthSession.CurrentUser?.Id == userId)
                 throw new InvalidOperationException("Bạn không thể tự thay đổi vai trò của chính mình.");
 
-            await SupabaseClient.InitializeAsync();
-            await Db.From<User>()
-                .Where(u => u.Id == userId)
-                .Set(u => u.Role, UserRole.Normalize(newRole))
-                .Update();
+            string targetRole = UserRole.Normalize(newRole);
+            var users = await GetAllUsersAsync();
+            var target = users.FirstOrDefault(u => u.Id == userId)
+                ?? throw new InvalidOperationException("Không tìm thấy tài khoản cần đổi vai trò.");
+
+            string oldRole = UserRole.Normalize(target.Role);
+            if (oldRole == targetRole) return;
+
+            var playersRes = await Db.From<PlayerModel>().Get();
+            var players = playersRes.Models ?? new List<PlayerModel>();
+
+            PlayerModel? linkedPlayer = target.PlayerId.HasValue
+                ? players.FirstOrDefault(p => p.Id == target.PlayerId.Value)
+                : null;
+
+            if (linkedPlayer == null && !string.IsNullOrWhiteSpace(target.Email))
+            {
+                string cleanEmail = target.Email.Trim();
+                linkedPlayer = players.FirstOrDefault(p =>
+                    !string.IsNullOrWhiteSpace(p.Email) &&
+                    string.Equals(p.Email.Trim(), cleanEmail, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (targetRole == UserRole.Player && linkedPlayer == null)
+                throw new InvalidOperationException(
+                    $"Tài khoản \"{target.FullName}\" ({target.Username}) không nằm trong danh sách cơ thủ (players) nên không thể chuyển sang vai trò Cơ thủ.");
+
+            bool needLinkPlayerId = linkedPlayer != null && target.PlayerId != linkedPlayer.Id;
+            if (needLinkPlayerId)
+            {
+                Guid? linkedPid = linkedPlayer!.Id;
+                await Db.From<User>()
+                    .Where(u => u.Id == userId)
+                    .Set(u => u.Role, targetRole)
+                    .Set(u => u.PlayerId, linkedPid)
+                    .Update();
+            }
+            else
+            {
+                await Db.From<User>()
+                    .Where(u => u.Id == userId)
+                    .Set(u => u.Role, targetRole)
+                    .Update();
+            }
+
+            string? targetPlayerStatus = null;
+            if (oldRole == UserRole.Player && targetRole == UserRole.Referee)
+                targetPlayerStatus = "inactive";
+            else if (oldRole == UserRole.Referee && targetRole == UserRole.Player)
+                targetPlayerStatus = "active";
+
+            if (linkedPlayer != null && targetPlayerStatus != null &&
+                !string.Equals(linkedPlayer.Status, targetPlayerStatus, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    await Db.From<PlayerModel>()
+                        .Where(p => p.Id == linkedPlayer.Id)
+                        .Set(p => p.Status, targetPlayerStatus)
+                        .Update();
+                }
+                catch (Exception ex)
+                {
+                    // Hoàn tác role (và PlayerId cũ nếu vừa gán bù) khi đồng bộ players lỗi
+                    try
+                    {
+                        var rollback = Db.From<User>()
+                            .Where(u => u.Id == userId)
+                            .Set(u => u.Role, oldRole);
+                        if (needLinkPlayerId)
+                            rollback = rollback.Set(u => u.PlayerId, target.PlayerId);
+                        await rollback.Update();
+                    }
+                    catch { }
+
+                    throw new InvalidOperationException(
+                        $"Không thể đồng bộ trạng thái cơ thủ (đã hoàn tác vai trò): {ex.Message}", ex);
+                }
+            }
         }
     }
 }
