@@ -626,7 +626,6 @@ namespace PoolTournament
             info.Controls.Add(MakeInfoCard("CƠ THỦ ĐĂNG KÝ", out _valPlayers, false), 2, 0);
             info.Controls.Add(MakeInfoCard("TIẾN ĐỘ TRẬN ĐẤU", out _valProgress, true), 3, 0);
             page.Controls.Add(info);
-            FitText(_valTime);
 
             // ----- Thể thức thi đấu 8 / 9 / 10 bi -----
             page.Controls.Add(MakeSectionTitle("THỂ THỨC THI ĐẤU"));
@@ -880,29 +879,6 @@ namespace PoolTournament
             return outer;
         }
 
-        // Tự thu nhỏ chữ để hiện trọn một dòng khi ô bị hẹp
-        private static void FitText(Label lbl, float maxSize = 13f, float minSize = 9f)
-        {
-            void Fit()
-            {
-                if (lbl.Width <= 0) return;
-
-                float size = maxSize;
-                var font = new Font(lbl.Font.FontFamily, size, lbl.Font.Style);
-                while (size > minSize && TextRenderer.MeasureText(lbl.Text, font).Width > lbl.Width)
-                {
-                    font.Dispose();
-                    size -= 0.5f;
-                    font = new Font(lbl.Font.FontFamily, size, lbl.Font.Style);
-                }
-                lbl.Font = font;
-            }
-
-            lbl.SizeChanged += (s, e) => Fit();
-            lbl.TextChanged += (s, e) => Fit();
-            Fit();
-        }
-
         private static Panel MakeInfoCard(string title, out Label value, bool last)
         {
             var outer = MakeCardShell(UiPaint.CardBorder, 1, out var inner);
@@ -914,6 +890,7 @@ namespace PoolTournament
                 ColumnCount = 1,
                 RowCount = 2
             };
+            tlp.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));   // chữ rộng hết ô
             tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -921,7 +898,7 @@ namespace PoolTournament
             lblTitle.AutoSize = false;
             lblTitle.Dock = DockStyle.Fill;
 
-            value = MakeLabel("—", 13f, true, UiPaint.TextMain);
+            value = MakeLabel("—", 12f, true, UiPaint.TextMain);
             value.AutoSize = false;
             value.Dock = DockStyle.Fill;
             value.AutoEllipsis = true;
