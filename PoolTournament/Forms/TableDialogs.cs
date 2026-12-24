@@ -480,7 +480,7 @@ namespace PoolTournament.Forms
     }
 
     // ==========================================
-    // 3. POPUP GHI TỶ SỐ TRẬN ĐANG ĐẤU (ĐUA TỚI 9)
+    // 3. POPUP GHI TỶ SỐ TRẬN ĐANG ĐẤU (ĐUA TỚI RACE THEO LOẠI BI)
     //    Bấm +/- để ghi từng ván. Ai chạm 9 trước thì thắng:
     //    kết quả được chốt ngay, người thắng được tính điểm và bàn được trả.
     // ==========================================
@@ -509,8 +509,8 @@ namespace PoolTournament.Forms
         {
             _match = match;
             _isGroup = match.RoundDisplay == RoundCode.Display(RoundCode.Group);
-            _s1 = Math.Clamp(match.Score1, 0, TournamentService.RaceTo);
-            _s2 = Math.Clamp(match.Score2, 0, TournamentService.RaceTo);
+            _s1 = Math.Clamp(match.Score1, 0, _match.RaceTo);
+            _s2 = Math.Clamp(match.Score2, 0, _match.RaceTo);
 
             Text = $"Ghi tỷ số - {tableName}";
             BackColor = PoolTableTheme.FeltBg;
@@ -544,7 +544,7 @@ namespace PoolTournament.Forms
 
             Controls.Add(new Label
             {
-                Text = $"Đua tới {TournamentService.RaceTo} ván: ai chạm {TournamentService.RaceTo} trước sẽ thắng, hệ thống tự chốt kết quả và trả bàn.",
+                Text = $"Đua tới {_match.RaceTo} ván: ai chạm {_match.RaceTo} trước sẽ thắng, hệ thống tự chốt kết quả và trả bàn.",
                 ForeColor = PoolTableTheme.Amber,
                 Font = new Font("Segoe UI", 9f),
                 AutoSize = true,
@@ -645,7 +645,7 @@ namespace PoolTournament.Forms
         // Vẽ lại tỉ số, số ván còn thiếu và trạng thái các nút
         private void Render()
         {
-            int race = TournamentService.RaceTo;
+            int race = _match.RaceTo;
 
             _lblScore1.Text = _s1.ToString();
             _lblScore2.Text = _s2.ToString();
@@ -680,7 +680,7 @@ namespace PoolTournament.Forms
 
             int n1 = _s1 + d1;
             int n2 = _s2 + d2;
-            if (n1 < 0 || n2 < 0 || n1 > TournamentService.RaceTo || n2 > TournamentService.RaceTo)
+            if (n1 < 0 || n2 < 0 || n1 > _match.RaceTo || n2 > _match.RaceTo)
                 return;
 
             _busy = true;

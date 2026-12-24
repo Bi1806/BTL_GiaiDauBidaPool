@@ -751,7 +751,7 @@ namespace PoolTournament.Forms
                 (matchId, s1, s2) => RunDlg(() => TournamentService.UpdateMatchResultAsync(matchId, s1, s2)));
             board.Dock = DockStyle.Fill;
             dlg.Controls.Add(board);
-            board.SetData(new List<MatchModel> { row.Match }, players, new Dictionary<Guid, string>(), tables, true);
+            board.SetData(new List<MatchModel> { row.Match }, players, new Dictionary<Guid, string>(), tables, true, row.RaceTo);
 
             if (dlg.ShowDialog(this) == DialogResult.OK)
                 await LoadRowsAsync();

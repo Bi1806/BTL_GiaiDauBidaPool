@@ -1552,7 +1552,7 @@ namespace PoolTournament.Forms
                 }
             }
 
-            using (var f = new TableCameraForm(overview, readOnly: readOnly))
+            using (var f = new TableCameraForm(overview, overview.CurrentMatch?.RaceTo ?? 0, readOnly: readOnly))
                 f.ShowDialog(this.FindForm() ?? this);
 
             if (!readOnly)

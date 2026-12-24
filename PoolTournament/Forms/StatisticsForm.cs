@@ -2726,7 +2726,7 @@ namespace PoolTournament.Forms
             }
 
             var statsList = new List<PlayerTournamentStats>();
-            int raceTo = Math.Max(1, TournamentService.RaceTo);
+            int raceTo = Math.Max(1, TournamentService.RaceFor(_tournament));
 
             foreach (var p in playerMap.Values)
             {

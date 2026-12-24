@@ -21,7 +21,8 @@ namespace PoolTournament.Services
         string Player2Name,
         int Score1,
         int Score2,
-        string MatchStatus);
+        string MatchStatus,
+        int RaceTo = 9);   // race theo loại bi của giải (8 bi = 8, 9 bi = 9, 10 bi = 10)
 
     public record TableOverview(
         TournamentTable Table,
@@ -128,6 +129,7 @@ namespace PoolTournament.Services
 
             var tourRes = await Db.From<TournamentModel>().Get();
             var tours = tourRes.Models.ToDictionary(t => t.Id, t => t.Title ?? "");
+            var races = tourRes.Models.ToDictionary(t => t.Id, t => TournamentService.RaceFor(t));
 
             var playerRes = await Db.From<PlayerModel>().Get();
             var players = playerRes.Models.ToDictionary(p => p.Id, p => p.FullName ?? "");
@@ -147,7 +149,8 @@ namespace PoolTournament.Services
                     Player2Name: p2,
                     Score1: m.ScorePlayer1,
                     Score2: m.ScorePlayer2,
-                    MatchStatus: m.Status);
+                    MatchStatus: m.Status,
+                    RaceTo: races.TryGetValue(m.TournamentId, out var race) ? race : 9);
             }
 
             return result;

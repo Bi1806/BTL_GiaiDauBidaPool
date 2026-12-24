@@ -66,7 +66,7 @@ namespace PoolTournament.Services
     // Kết quả xếp bàn tự động: số trận đã lên bàn, số trận còn chờ bàn, số bàn trống còn lại
     public record AutoAssignResult(int Assigned, int Waiting, int FreeTablesLeft);
 
-    // Kết quả ghi tỉ số trực tiếp: Finished = true khi đã có người chạm RaceTo và trận được chốt
+    // Kết quả ghi tỉ số trực tiếp: Finished = true khi đã có người chạm race (theo loại bi) và trận được chốt
     public record LiveScoreResult(int Score1, int Score2, bool Finished, Guid? WinnerId, string WinnerName);
 
     // DTO cho màn hình Lịch thi đấu (Giai đoạn 1 & 2)
@@ -78,7 +78,8 @@ namespace PoolTournament.Services
         string TournamentTitle,
         string Player1Name,
         string Player2Name,
-        string TableName)
+        string TableName,
+        int RaceTo = 9)   // race theo loại bi của giải
     {
         public string RoundDisplay => RoundCode.Display(Match.RoundName);
         public DateTime? StartLocal => Match.ScheduledTime?.ToLocalTime();
@@ -99,8 +100,16 @@ namespace PoolTournament.Services
     // ==========================================
     public static class TournamentService
     {
-        // Luật thi đấu: đua tới 9 ván, ai chạm 9 trước thì thắng trận
-        public const int RaceTo = 9;
+        // Luật thi đấu: race (số ván cần thắng) phụ thuộc loại bi của giải:
+        // 8 bi đua tới 8, 9 bi đua tới 9, 10 bi đua tới 10. Ai chạm race trước thì thắng trận.
+        public static int RaceFor(string? gameType) => gameType switch
+        {
+            "8-ball" => 8,
+            "10-ball" => 10,
+            _ => 9
+        };
+
+        public static int RaceFor(TournamentModel? tournament) => RaceFor(tournament?.GameType);
         public const int PointsPerWin = 3;
         public const int DefaultMatchMinutes = 45;
         public const int MinMatchMinutes = 15;
@@ -281,12 +290,14 @@ namespace PoolTournament.Services
             if (score1 == score2)
                 throw new ArgumentException("Trận Pool không có kết quả hòa.");
 
-            // Race to 9: người thắng phải chạm đúng 9 ván, người còn lại dưới 9
-            if (Math.Max(score1, score2) != RaceTo || Math.Min(score1, score2) >= RaceTo)
-                throw new ArgumentException(
-                    $"Trận đấu đua tới {RaceTo}: người thắng phải đạt đúng {RaceTo} ván, người còn lại dưới {RaceTo}.");
-
             var tournament = await GetTournamentAsync(match.TournamentId);
+            int raceTo = RaceFor(tournament);
+
+            // Race theo loại bi: người thắng phải chạm đúng race, người còn lại dưới race
+            if (Math.Max(score1, score2) != raceTo || Math.Min(score1, score2) >= raceTo)
+                throw new ArgumentException(
+                    $"Trận đấu đua tới {raceTo}: người thắng phải đạt đúng {raceTo} ván, người còn lại dưới {raceTo}.");
+
             if (tournament.Status != TournamentStatus.Ongoing)
                 throw new InvalidOperationException("Giải đấu không ở trạng thái đang diễn ra.");
 
@@ -386,19 +397,21 @@ namespace PoolTournament.Services
             if (score1 < 0 || score2 < 0)
                 throw new ArgumentException("Tỉ số không được âm.");
 
-            if (score1 > RaceTo || score2 > RaceTo || (score1 == RaceTo && score2 == RaceTo))
-                throw new ArgumentException($"Tỉ số tối đa là {RaceTo} (đua tới {RaceTo} ván).");
-
             var tournament = await GetTournamentAsync(match.TournamentId);
+            int raceTo = RaceFor(tournament);
+
+            if (score1 > raceTo || score2 > raceTo || (score1 == raceTo && score2 == raceTo))
+                throw new ArgumentException($"Tỉ số tối đa là {raceTo} (đua tới {raceTo} ván).");
+
             if (tournament.Status != TournamentStatus.Ongoing)
                 throw new InvalidOperationException("Giải đấu không ở trạng thái đang diễn ra.");
 
-            // Có người chạm 9 -> chốt kết quả luôn
-            if (score1 == RaceTo || score2 == RaceTo)
+            // Có người chạm race -> chốt kết quả luôn
+            if (score1 == raceTo || score2 == raceTo)
             {
                 await UpdateMatchResultAsync(matchId, score1, score2);
 
-                Guid winnerId = score1 == RaceTo ? match.Player1Id.Value : match.Player2Id.Value;
+                Guid winnerId = score1 == raceTo ? match.Player1Id.Value : match.Player2Id.Value;
                 var winner = await Db.From<PlayerModel>()
                     .Where(x => x.Id == winnerId)
                     .Single();
@@ -720,6 +733,7 @@ namespace PoolTournament.Services
         {
             var tours = await Db.From<TournamentModel>().Get();
             var tourMap = tours.Models.ToDictionary(t => t.Id, t => t.Title ?? "(Giải đấu)");
+            var raceMap = tours.Models.ToDictionary(t => t.Id, t => RaceFor(t));
 
             var matchRes = await Db.From<MatchModel>().Get();
             IEnumerable<MatchModel> matches = matchRes.Models;
@@ -747,7 +761,8 @@ namespace PoolTournament.Services
                     tourMap.TryGetValue(m.TournamentId, out var tt) ? tt : "(Giải đấu)",
                     P(m.Player1Id),
                     P(m.Player2Id),
-                    Tn(m.TableId)))
+                    Tn(m.TableId),
+                    raceMap.TryGetValue(m.TournamentId, out var rc) ? rc : 9))
                 .ToList();
         }
 

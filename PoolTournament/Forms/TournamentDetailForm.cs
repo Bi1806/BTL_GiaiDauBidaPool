@@ -144,6 +144,7 @@ namespace PoolTournament
         private readonly Button _btnSave;
         private readonly NumericUpDown _nud1;
         private readonly NumericUpDown _nud2;
+        private int _race = 9;   // race theo loại bi của giải (đặt qua SetData)
 
         private readonly Func<Guid, Guid, Task> _onAssign;
         private readonly Func<Guid, int, int, Task> _onResult;
@@ -217,10 +218,10 @@ namespace PoolTournament
             var lblScore = UiTheme.MakeLabel("Tỉ số:", 10f, false, UiTheme.Muted);
             lblScore.Margin = new Padding(0, 7, 6, 0);
 
-            _nud1 = UiTheme.MakeNumber(0, TournamentService.RaceTo, 0, 60);
+            _nud1 = UiTheme.MakeNumber(0, 10, 0, 60);
             var dash = UiTheme.MakeLabel("-", 12f, true);
             dash.Margin = new Padding(0, 5, 10, 0);
-            _nud2 = UiTheme.MakeNumber(0, TournamentService.RaceTo, 0, 60);
+            _nud2 = UiTheme.MakeNumber(0, 10, 0, 60);
 
             _btnSave = UiTheme.MakeButton("LƯU KẾT QUẢ", 140, 32, UiTheme.Gold, Color.Black);
             _btnSave.Click += async (s, e) => await SaveAsync();
@@ -255,9 +256,15 @@ namespace PoolTournament
             Dictionary<Guid, PlayerModel> players,
             Dictionary<Guid, string> groupNames,
             List<TournamentTable> tables,
-            bool canEdit)
+            bool canEdit,
+            int race = 9)
         {
             Guid? keep = SelectedMatch?.Id;
+
+            // Race theo loại bi (8 bi = 8, 9 bi = 9, 10 bi = 10)
+            _race = race;
+            _nud1.Maximum = race;
+            _nud2.Maximum = race;
 
             _matches = matches;
             _players = players;
@@ -392,8 +399,8 @@ namespace PoolTournament
             else if (_cboTable.Items.Count > 0) _cboTable.SelectedIndex = 0;
 
             bool hasScore = m.Status == MatchStatus.Completed || m.Status == MatchStatus.Ongoing;
-            _nud1.Value = hasScore ? Math.Clamp(m.ScorePlayer1, 0, TournamentService.RaceTo) : 0;
-            _nud2.Value = hasScore ? Math.Clamp(m.ScorePlayer2, 0, TournamentService.RaceTo) : 0;
+            _nud1.Value = hasScore ? Math.Clamp(m.ScorePlayer1, 0, _race) : 0;
+            _nud2.Value = hasScore ? Math.Clamp(m.ScorePlayer2, 0, _race) : 0;
 
             _nud1.Enabled = _nud2.Enabled = ready && _canEdit;
             _btnSave.Enabled = ready && _canEdit;
@@ -427,46 +434,67 @@ namespace PoolTournament
     }
 
     // ==========================================
-    // FORM CHI TIẾT GIẢI ĐẤU
-    //   Tab 1: Bốc thăm      Tab 2: Loại trực tiếp
+    // TRANG CHI TIẾT GIẢI ĐẤU (MÔ TẢ)
     // ==========================================
+    /// <summary>
+    /// Trang mô tả chi tiết giải đấu (mở từ nút "VÀO GIẢI"):
+    /// thông tin chung, thể thức thi đấu 8/9/10 bi (mỗi loại một race) và danh sách cơ thủ.
+    /// Bốc thăm, nhập tỉ số và xếp bàn nằm ở các trang Bốc thăm / Bàn đấu.
+    /// </summary>
     public class TournamentDetailForm : Form
     {
-        private static readonly Font StepFont = new("Segoe UI", 10.5f);
-        private static readonly Font StepFontBold = new("Segoe UI", 10.5f, FontStyle.Bold);
+        // ---------- Mô tả thể thức từng loại bi ----------
+        private sealed record FormatInfo(string Code, string Title, string Tagline, string[] Rules)
+        {
+            public int Race => TournamentService.RaceFor(Code);
+        }
 
-        private static readonly string[] StepNames =
-            { "Bốc thăm", "Loại trực tiếp", "Kết thúc" };
+        private static readonly FormatInfo[] Formats =
+        {
+            new("8-ball", "BI-A LỖ 8 BI", "15 bi, chia nhóm bi đặc và bi sọc", new[]
+            {
+                "Dùng 15 bi và bi cái: một người đánh nhóm bi đặc (1–7), người kia đánh nhóm bi sọc (9–15).",
+                "Nhóm bi được xác định khi có bi vào lỗ hợp lệ sau cú phá bi.",
+                "Thắng ván khi đưa hợp lệ bi số 8 vào lỗ sau khi đã hết nhóm bi của mình.",
+                "Đưa bi 8 vào lỗ sớm thì thua ván.",
+                "Phạm lỗi: đối thủ được cầm bi trong tay."
+            }),
+            new("9-ball", "BI-A LỖ 9 BI", "9 bi đánh theo thứ tự số", new[]
+            {
+                "Dùng bi số 1–9 và bi cái, xếp hình thoi: bi 1 ở đỉnh, bi 9 ở giữa.",
+                "Luôn phải đánh trúng bi nhỏ nhất còn trên bàn trước.",
+                "Thắng ván khi đưa hợp lệ bi số 9 vào lỗ, kể cả khi bi 9 vào lỗ ngay cú phá bi hoặc nhờ cú combo.",
+                "Phạm lỗi: đối thủ được cầm bi trong tay."
+            }),
+            new("10-ball", "BI-A LỖ 10 BI", "10 bi, phải gọi bi và gọi lỗ", new[]
+            {
+                "Dùng bi số 1–10 và bi cái, xếp hình tam giác: bi 1 ở đỉnh, bi 10 ở giữa.",
+                "Luôn phải đánh trúng bi nhỏ nhất còn trên bàn trước.",
+                "Phải gọi bi và lỗ trước mỗi cú đánh (trừ cú phá bi); bi vào lỗ không đúng như đã gọi thì không được tính.",
+                "Thắng ván khi đưa hợp lệ bi số 10 vào đúng lỗ đã gọi.",
+                "Phạm lỗi: đối thủ được cầm bi trong tay."
+            })
+        };
 
-        // ---------- dữ liệu ----------
-        private readonly Guid _tournamentId;
         private TournamentModel _tournament;
-        private List<MatchModel> _matches = new();
-        private Dictionary<Guid, PlayerModel> _players = new();
-        private List<TournamentTable> _tables = new();
-        private int _participantCount;
+        private readonly Guid _tournamentId;
+        private bool _loading;
 
-        private bool _busy;
-        private bool _firstLoad = true;
-
-        // ---------- controls chung ----------
-        private TableLayoutPanel _root = null!;
+        // Các control cần cập nhật sau khi tải dữ liệu
         private Label _lblTitle = null!;
-        private Label _lblStatus = null!;
+        private Label _badgeGame = null!;
+        private Label _badgeStatus = null!;
+        private Label _badgeRace = null!;
+        private Label _valTime = null!;
+        private Label _valVenue = null!;
+        private Label _valPlayers = null!;
+        private Label _valProgress = null!;
+        private Label _lblFlow = null!;
+        private Label _lblPlayersTitle = null!;
+        private FlowLayoutPanel _flpPlayers = null!;
         private Button _btnReload = null!;
-        private Button _btnAutoAssign = null!;
-        private readonly Label[] _steps = new Label[3];
-        private readonly Button[] _tabButtons = new Button[2];
-        private readonly Panel[] _tabs = new Panel[2];
-        private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 4000 };
 
-        // ---------- tab bốc thăm ----------
-        private Label _lblDrawInfo = null!;
-        private Button _btnDrawKo = null!;
-        private Button _btnReset = null!;
-        private Label _lblDrawHint = null!;
-        // ---------- tab loại trực tiếp ----------
-        private MatchBoard _koBoard = null!;
+        private readonly List<(string Code, Panel Outer, Label Tag)> _formatCards = new();
 
         public TournamentDetailForm(TournamentModel tournament)
         {
@@ -474,466 +502,496 @@ namespace PoolTournament
             _tournamentId = tournament.Id;
 
             BuildUi();
+            ApplyTournament(Array.Empty<PlayerModel>(), 0, 0);
 
-            Load += async (s, e) => await RunAsync(ReloadAsync);
-            FormClosed += (s, e) => _toastTimer.Dispose();
+            Load += async (s, e) => await LoadAsync();
         }
 
-        // ==========================================
-        // DỰNG GIAO DIỆN
-        // ==========================================
+        // =====================================================
+        // XÂY DỰNG GIAO DIỆN
+        // =====================================================
         private void BuildUi()
         {
             Text = "CHI TIẾT GIẢI ĐẤU";
-            BackColor = UiTheme.DarkBg;
-            ForeColor = Color.White;
+            BackColor = UiPaint.Bg;
+            ForeColor = UiPaint.TextMain;
+            Font = new Font("Segoe UI", 10f);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1200, 720);
-            MinimumSize = new Size(1000, 620);
+            ClientSize = new Size(1180, 760);
+            WindowState = FormWindowState.Maximized;   // mở ra là toàn màn hình
+            MinimumSize = new Size(1000, 640);
 
-            _root = new TableLayoutPanel
+            var scroll = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = UiPaint.Bg,
+                Padding = new Padding(28, 20, 28, 24)
+            };
+            Controls.Add(scroll);
+
+            var page = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                BackColor = UiPaint.Bg
+            };
+            page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            scroll.Controls.Add(page);
+
+            // ----- Header: tên giải + huy hiệu + nút làm mới -----
+            var header = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Height = 96,
+                MinimumSize = new Size(0, 96),
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 14),
+                BackColor = UiPaint.Bg
+            };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+
+            var left = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 5,
-                BackColor = UiTheme.DarkBg
+                RowCount = 2,
+                BackColor = UiPaint.Bg
             };
-            _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-            _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            _root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            Controls.Add(_root);
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            // ----- hàng 0: tiêu đề -----
-            var header = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            _lblTitle = UiTheme.MakeLabel("🏆 ...", 18f, true, UiTheme.Gold);
-            _lblTitle.Location = new Point(20, 10);
-            _btnReload = UiTheme.MakeButton("⟳ Tải lại", 100, 32, UiTheme.InputBg, UiTheme.Gold);
-            _btnReload.Top = 12;
-            _btnReload.Click += async (s, e) => await RunAsync(ReloadAsync);
-            _btnAutoAssign = UiTheme.MakeButton("🎱 Xếp bàn tự động", 180, 32, UiTheme.Gold, Color.Black);
-            _btnAutoAssign.Top = 12;
-            _btnAutoAssign.Click += BtnAutoAssign_Click;
-            header.Controls.Add(_lblTitle);
-            header.Controls.Add(_btnReload);
-            header.Controls.Add(_btnAutoAssign);
-            header.Resize += (s, e) =>
-            {
-                _btnReload.Left = header.Width - _btnReload.Width - 20;
-                _btnAutoAssign.Left = _btnReload.Left - _btnAutoAssign.Width - 10;
-            };
-            _root.Controls.Add(header, 0, 0);
+            _lblTitle = MakeLabel("", 22f, true, UiPaint.Gold);
+            _lblTitle.AutoSize = false;
+            _lblTitle.Dock = DockStyle.Fill;
+            _lblTitle.AutoEllipsis = true;
+            _lblTitle.TextAlign = ContentAlignment.MiddleLeft;
 
-            // ----- hàng 1: các bước -----
-            var stepper = new FlowLayoutPanel
+            var badges = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 WrapContents = false,
-                Padding = new Padding(18, 8, 0, 0),
-                Margin = new Padding(0)
+                BackColor = UiPaint.Bg
             };
-            for (int i = 0; i < _steps.Length; i++)
+            _badgeGame = MakeBadge();
+            _badgeStatus = MakeBadge();
+            _badgeRace = MakeBadge();
+            badges.Controls.Add(_badgeGame);
+            badges.Controls.Add(_badgeRace);
+            badges.Controls.Add(_badgeStatus);
+
+            left.Controls.Add(_lblTitle, 0, 0);
+            left.Controls.Add(badges, 0, 1);
+            header.Controls.Add(left, 0, 0);
+
+            _btnReload = new Button
             {
-                _steps[i] = UiTheme.MakeLabel(StepNames[i], 10.5f);
-                _steps[i].Margin = new Padding(0, 0, 0, 0);
-                stepper.Controls.Add(_steps[i]);
+                Text = "LÀM MỚI",
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Size = new Size(120, 40),
+                Margin = new Padding(0, 6, 0, 0),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = UiPaint.CardHover,
+                ForeColor = UiPaint.TextMain,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            _btnReload.FlatAppearance.BorderColor = UiPaint.CardBorder;
+            _btnReload.Click += async (s, e) => await LoadAsync();
+            header.Controls.Add(_btnReload, 1, 0);
 
-                if (i < _steps.Length - 1)
-                {
-                    var arrow = UiTheme.MakeLabel("   ›   ", 10.5f, false, UiTheme.Muted);
-                    arrow.Margin = new Padding(0);
-                    stepper.Controls.Add(arrow);
-                }
-            }
-            _root.Controls.Add(stepper, 0, 1);
+            page.Controls.Add(header);
 
-            // ----- hàng 2: nút chuyển tab -----
-            var nav = new FlowLayoutPanel
+            // ----- 4 thẻ thông tin chung -----
+            var info = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                WrapContents = false,
-                Padding = new Padding(16, 6, 0, 0),
-                Margin = new Padding(0)
+                Height = 92,
+                MinimumSize = new Size(0, 92),
+                ColumnCount = 4,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 22),
+                BackColor = UiPaint.Bg
             };
-            string[] tabTitles = { "🎲  BỐC THĂM", "🥇  LOẠI TRỰC TIẾP" };
-            for (int i = 0; i < _tabButtons.Length; i++)
-            {
-                int index = i;
-                _tabButtons[i] = UiTheme.MakeButton(tabTitles[i], 190, 34, UiTheme.InputBg, UiTheme.Gold, false);
-                _tabButtons[i].Click += (s, e) => ShowTab(index);
-                nav.Controls.Add(_tabButtons[i]);
-            }
-            _root.Controls.Add(nav, 0, 2);
+            // Ô thời gian chứa 2 ngày nên cần rộng hơn 3 ô còn lại
+            foreach (float percent in new[] { 31f, 23f, 23f, 23f })
+                info.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, percent));
 
-            // ----- hàng 3: nội dung -----
-            var content = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            _root.Controls.Add(content, 0, 3);
+            info.Controls.Add(MakeInfoCard("THỜI GIAN", out _valTime, false), 0, 0);
+            info.Controls.Add(MakeInfoCard("ĐỊA ĐIỂM", out _valVenue, false), 1, 0);
+            info.Controls.Add(MakeInfoCard("CƠ THỦ ĐĂNG KÝ", out _valPlayers, false), 2, 0);
+            info.Controls.Add(MakeInfoCard("TIẾN ĐỘ TRẬN ĐẤU", out _valProgress, true), 3, 0);
+            page.Controls.Add(info);
+            FitText(_valTime);
 
-            _tabs[0] = BuildDrawTab();
-            _tabs[1] = BuildKnockoutTab();
-            foreach (var t in _tabs) content.Controls.Add(t);
+            // ----- Thể thức thi đấu 8 / 9 / 10 bi -----
+            page.Controls.Add(MakeSectionTitle("THỂ THỨC THI ĐẤU"));
 
-            // ----- hàng 4: thông báo -----
-            var statusBar = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = UiTheme.PanelBg };
-            _lblStatus = new Label
+            var formats = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(16, 0, 0, 0),
-                TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = UiTheme.Ok,
-                Font = new Font("Segoe UI", 9.5f)
+                Height = 470,
+                MinimumSize = new Size(0, 470),
+                ColumnCount = 3,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 6),
+                BackColor = UiPaint.Bg
             };
-            statusBar.Controls.Add(_lblStatus);
-            _root.Controls.Add(statusBar, 0, 4);
+            for (int i = 0; i < 3; i++)
+                formats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
 
-            _toastTimer.Tick += (s, e) =>
+            for (int i = 0; i < Formats.Length; i++)
             {
-                _toastTimer.Stop();
-                _lblStatus.Text = "";
-            };
-
-            ShowTab(0);
-        }
-
-        private Panel BuildDrawTab()
-        {
-            var pnl = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16) };
-
-            var ctl = new Panel { Dock = DockStyle.Top, Height = 132, BackColor = UiTheme.PanelBg };
-
-            _lblDrawInfo = UiTheme.MakeLabel("", 11f, true);
-            _lblDrawInfo.Location = new Point(16, 14);
-
-            var row = new FlowLayoutPanel
-            {
-                Location = new Point(16, 50),
-                AutoSize = true,
-                WrapContents = false
-            };
-
-            _btnDrawKo = UiTheme.MakeButton("🎲 BỐC THĂM LOẠI TRỰC TIẾP", 280, 34, UiTheme.Gold, Color.Black);
-            _btnDrawKo.Click += BtnDrawKo_Click;
-
-            _btnReset = UiTheme.MakeButton("HỦY BỐC THĂM", 160, 34, UiTheme.Danger, Color.White);
-            _btnReset.Click += BtnReset_Click;
-
-            row.Controls.AddRange(new Control[] { _btnDrawKo, _btnReset });
-
-            _lblDrawHint = UiTheme.MakeLabel("", 9.5f, false, UiTheme.Muted);
-            _lblDrawHint.Location = new Point(16, 98);
-
-            ctl.Controls.Add(_lblDrawInfo);
-            ctl.Controls.Add(row);
-            ctl.Controls.Add(_lblDrawHint);
-
-            pnl.Controls.Add(ctl);
-            return pnl;
-        }
-
-        private Panel BuildKnockoutTab()
-        {
-            var pnl = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16) };
-
-            var note = UiTheme.MakeLabel(
-                "Nhập tỉ số xong, người thắng sẽ tự động được đưa vào trận vòng sau.",
-                9.5f, false, UiTheme.Muted);
-            var noteHost = new Panel { Dock = DockStyle.Top, Height = 28 };
-            note.Location = new Point(0, 4);
-            noteHost.Controls.Add(note);
-
-            var btnBracket = UiTheme.MakeButton("XEM SƠ ĐỒ NHÁNH ▸", 200, 26, UiTheme.Gold, Color.Black);
-            btnBracket.Dock = DockStyle.Right;
-            btnBracket.Click += async (s, e) =>
-            {
-                using var form = new BracketForm();
-                form.RequestTournament(_tournamentId);
-                form.ShowDialog(this);
-                await RunAsync(ReloadAsync);
-            };
-            noteHost.Controls.Add(btnBracket);
-
-            _koBoard = new MatchBoard(OnAssignAsync, OnResultAsync);
-
-            pnl.Controls.Add(_koBoard);
-            pnl.Controls.Add(noteHost);
-            _koBoard.BringToFront();
-            return pnl;
-        }
-
-        private void ShowTab(int index)
-        {
-            for (int i = 0; i < _tabs.Length; i++)
-            {
-                _tabs[i].Visible = i == index;
-                _tabButtons[i].BackColor = i == index ? UiTheme.Gold : UiTheme.InputBg;
-                _tabButtons[i].ForeColor = i == index ? Color.Black : UiTheme.Gold;
+                var card = MakeFormatCard(Formats[i], i == Formats.Length - 1, out var tag);
+                _formatCards.Add((Formats[i].Code, card, tag));
+                formats.Controls.Add(card, i, 0);
             }
+            page.Controls.Add(formats);
+
+            var note = MakeLabel("Mô tả tóm tắt theo luật phổ biến; ban tổ chức có thể quy định thêm cho từng giải.",
+                9f, false, UiPaint.TextMuted);
+            note.Margin = new Padding(0, 0, 0, 22);
+            page.Controls.Add(note);
+
+            // ----- Cách thức tổ chức giải -----
+            page.Controls.Add(MakeSectionTitle("CÁCH THỨC TỔ CHỨC GIẢI"));
+
+            var flowShell = MakeCardShell(UiPaint.CardBorder, 1, out var flowInner);
+            flowShell.Dock = DockStyle.Fill;
+            flowShell.Height = 180;
+            flowShell.MinimumSize = new Size(0, 180);
+            flowShell.Margin = new Padding(0, 0, 0, 22);
+            _lblFlow = MakeLabel("", 10f, false, UiPaint.TextMain);
+            _lblFlow.AutoSize = false;
+            _lblFlow.Dock = DockStyle.Fill;
+            flowInner.Controls.Add(_lblFlow);
+            page.Controls.Add(flowShell);
+
+            // ----- Danh sách cơ thủ -----
+            _lblPlayersTitle = MakeSectionTitle("CƠ THỦ THAM GIA");
+            page.Controls.Add(_lblPlayersTitle);
+
+            var playersShell = MakeCardShell(UiPaint.CardBorder, 1, out var playersInner);
+            playersShell.Dock = DockStyle.Fill;
+            playersShell.Height = 230;
+            playersShell.MinimumSize = new Size(0, 230);
+            playersShell.Margin = new Padding(0, 0, 0, 0);
+            _flpPlayers = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                WrapContents = true,
+                BackColor = UiPaint.Card
+            };
+            playersInner.Controls.Add(_flpPlayers);
+            page.Controls.Add(playersShell);
         }
 
-        // ==========================================
-        // CHẠY TÁC VỤ + TẢI DỮ LIỆU
-        // ==========================================
-        private async Task RunAsync(Func<Task> action)
+        // =====================================================
+        // TẢI DỮ LIỆU
+        // =====================================================
+        private async Task LoadAsync()
         {
-            if (_busy) return;
-
-            _busy = true;
-            UseWaitCursor = true;
-            _root.Enabled = false;
+            if (_loading) return;
+            _loading = true;
+            _btnReload.Enabled = false;
 
             try
             {
-                await SupabaseClient.InitializeAsync();
-                await action();
+                _tournament = await TournamentService.GetTournamentAsync(_tournamentId);
+                var participants = await TournamentService.GetParticipantsAsync(_tournamentId);
+                var matches = await TournamentService.GetMatchesAsync(_tournamentId);
+
+                int total = matches.Count;
+                int done = matches.Count(m => m.Status == MatchStatus.Completed);
+
+                ApplyTournament(participants, done, total);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Không thực hiện được",
+                MessageBox.Show($"Không tải được chi tiết giải đấu:\n{ex.Message}", "Lỗi",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
-                _busy = false;
-                UseWaitCursor = false;
-                _root.Enabled = true;
+                _loading = false;
+                _btnReload.Enabled = true;
             }
         }
 
-        private async Task ReloadAsync()
+        // Đổ dữ liệu giải đấu lên giao diện
+        private void ApplyTournament(IReadOnlyList<PlayerModel> participants, int doneMatches, int totalMatches)
         {
-            var db = SupabaseClient.Instance;
+            var t = _tournament;
+            int race = TournamentService.RaceFor(t);
 
-            _tournament = await TournamentService.GetTournamentAsync(_tournamentId);
-            _matches = await TournamentService.GetMatchesAsync(_tournamentId);
+            Text = $"CHI TIẾT GIẢI ĐẤU - {t.Title}";
+            _lblTitle.Text = t.Title ?? "";
 
-            var players = await db.From<PlayerModel>().Get();
-            _players = players.Models.ToDictionary(p => p.Id);
+            SetBadge(_badgeGame, GameTypeText(t.GameType), UiPaint.Gold, Color.FromArgb(20, 20, 20));
+            SetBadge(_badgeRace, $"RACE {race}", UiPaint.CardHover, UiPaint.Gold);
+            SetStatusBadge(t.Status);
 
-            var tables = await db.From<TournamentTable>().Get();
-            _tables = tables.Models
-                .OrderBy(t => t.SortOrder)
-                .ThenBy(t => t.TableName)
-                .ToList();
+            _valTime.Text = $"{t.StartDate:dd/MM/yyyy} – {t.EndDate:dd/MM/yyyy}";
+            _valVenue.Text = string.IsNullOrWhiteSpace(t.Venue) ? "Chưa cập nhật" : t.Venue;
+            _valPlayers.Text = $"{participants.Count} / {t.MaxParticipants}";
+            _valProgress.Text = totalMatches == 0
+                ? "Chưa bốc thăm"
+                : $"{doneMatches} / {totalMatches} trận";
 
-            var parts = await db.From<TournamentParticipantModel>()
-                .Where(x => x.TournamentId == _tournamentId)
-                .Get();
-            _participantCount = parts.Models.Count;
+            // Làm nổi bật thể thức của giải này
+            foreach (var (code, outer, tag) in _formatCards)
+            {
+                bool current = code == NormalizeGameType(t.GameType);
+                outer.BackColor = current ? UiPaint.Gold : UiPaint.CardBorder;
+                outer.Padding = new Padding(current ? 2 : 1);
+                tag.Visible = current;
+            }
 
-            RefreshUi();
+            _lblFlow.Text =
+                "1.  Bốc thăm: các cơ thủ đã đăng ký được chia vào các bảng, hoặc xếp thẳng vào nhánh loại trực tiếp.\n" +
+                "2.  Vòng bảng: thắng được 3 điểm, thua 0 điểm; xếp hạng theo điểm, rồi hiệu số ván, rồi số trận thắng.\n" +
+                "3.  Loại trực tiếp: các cơ thủ xếp hạng cao nhất mỗi bảng đi tiếp; thắng thì vào vòng sau, thua bị loại.\n" +
+                "4.  Chung kết: người thắng trận chung kết là nhà vô địch.\n\n" +
+                $"Mỗi trận đua tới {race} ván ({GameTypeText(t.GameType)}): ai thắng {race} ván trước sẽ thắng trận, không có hòa.";
+
+            _lblPlayersTitle.Text = $"CƠ THỦ THAM GIA ({participants.Count}/{t.MaxParticipants})";
+
+            _flpPlayers.SuspendLayout();
+            _flpPlayers.Controls.Clear();
+            foreach (var p in participants.OrderBy(p => p.FullName, StringComparer.OrdinalIgnoreCase))
+            {
+                string text = string.IsNullOrWhiteSpace(p.RankLevel)
+                    ? p.FullName
+                    : $"{p.FullName}  ·  {p.RankLevel}";
+
+                _flpPlayers.Controls.Add(new Label
+                {
+                    Text = text,
+                    AutoSize = true,
+                    BackColor = UiPaint.CardHover,
+                    ForeColor = UiPaint.TextMain,
+                    Font = new Font("Segoe UI", 9.5f),
+                    Padding = new Padding(10, 6, 10, 6),
+                    Margin = new Padding(4, 4, 4, 4)
+                });
+            }
+
+            if (participants.Count == 0)
+            {
+                _flpPlayers.Controls.Add(new Label
+                {
+                    Text = "Chưa có cơ thủ nào đăng ký giải đấu này.",
+                    AutoSize = true,
+                    ForeColor = UiPaint.TextMuted,
+                    Margin = new Padding(8)
+                });
+            }
+            _flpPlayers.ResumeLayout();
         }
 
-        private void Toast(string message)
+        // =====================================================
+        // TIỆN ÍCH GIAO DIỆN
+        // =====================================================
+        private static string NormalizeGameType(string? gameType) => gameType switch
         {
-            _lblStatus.ForeColor = UiTheme.Ok;
-            _lblStatus.Text = "✓ " + message;
-            _toastTimer.Stop();
-            _toastTimer.Start();
-        }
-
-        // ==========================================
-        // CẬP NHẬT GIAO DIỆN THEO DỮ LIỆU
-        // ==========================================
-        private static string StatusText(string? status) => status switch
-        {
-            TournamentStatus.Draft => "Sắp diễn ra",
-            TournamentStatus.Ongoing => "Đang diễn ra",
-            TournamentStatus.Completed => "Đã kết thúc",
-            TournamentStatus.Cancelled => "Đã hủy",
-            _ => status ?? ""
+            "8-ball" => "8-ball",
+            "10-ball" => "10-ball",
+            _ => "9-ball"
         };
 
-        private bool HasGroupStage => _matches.Any(m => m.RoundName == RoundCode.Group);
-        private bool HasKnockout => _matches.Any(m => RoundCode.IsKnockout(m.RoundName));
-
-        private void RefreshUi()
+        private static string GameTypeText(string? gameType) => NormalizeGameType(gameType) switch
         {
-            _lblTitle.Text = "🏆 " + _tournament.Title;
-            Text = "CHI TIẾT GIẢI ĐẤU - " + _tournament.Title;
+            "8-ball" => "Bi-a lỗ 8 bi",
+            "10-ball" => "Bi-a lỗ 10 bi",
+            _ => "Bi-a lỗ 9 bi"
+        };
 
-            int stage = _tournament.Status == TournamentStatus.Completed ? 2
-                : HasKnockout ? 1
-                : 0;
-
-            UpdateStepper(stage);
-            _btnAutoAssign.Enabled = _tournament.Status == TournamentStatus.Ongoing && HasKnockout;
-            UpdateDrawTab();
-
-            _koBoard.SetData(
-                _matches.Where(m => RoundCode.IsKnockout(m.RoundName)).ToList(),
-                _players, new Dictionary<Guid, string>(), _tables,
-                _tournament.Status == TournamentStatus.Ongoing);
-
-            if (_firstLoad)
+        private void SetStatusBadge(string? status)
+        {
+            switch (status)
             {
-                _firstLoad = false;
-                ShowTab(stage == 0 ? 0 : 1);
+                case TournamentStatus.Ongoing:
+                    SetBadge(_badgeStatus, "ĐANG DIỄN RA", Color.FromArgb(76, 175, 80), Color.FromArgb(10, 25, 12));
+                    break;
+                case TournamentStatus.Completed:
+                    SetBadge(_badgeStatus, "ĐÃ KẾT THÚC", Color.FromArgb(120, 130, 160), Color.FromArgb(12, 16, 30));
+                    break;
+                case TournamentStatus.Cancelled:
+                    SetBadge(_badgeStatus, "ĐÃ HỦY", Color.FromArgb(176, 52, 52), Color.White);
+                    break;
+                default:
+                    SetBadge(_badgeStatus, "SẮP DIỄN RA", UiPaint.Accent, Color.White);
+                    break;
             }
         }
 
-        private void UpdateStepper(int stage)
+        private static void SetBadge(Label badge, string text, Color back, Color fore)
         {
-            for (int i = 0; i < _steps.Length; i++)
-            {
-                string mark = i < stage ? "✓ " : i == stage ? "● " : "○ ";
-                _steps[i].Text = mark + StepNames[i];
-                _steps[i].ForeColor = i < stage ? UiTheme.Ok : i == stage ? UiTheme.Gold : UiTheme.Muted;
-                _steps[i].Font = i == stage ? StepFontBold : StepFont;
-            }
+            badge.Text = text;
+            badge.BackColor = back;
+            badge.ForeColor = fore;
         }
 
-        private void UpdateDrawTab()
+        private static Label MakeBadge() => new()
         {
-            bool hasDraw = _matches.Count > 0;
-            bool open = _tournament.Status != TournamentStatus.Completed
-                     && _tournament.Status != TournamentStatus.Cancelled;
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Padding = new Padding(12, 6, 12, 6),
+            Margin = new Padding(0, 0, 10, 0)
+        };
 
-            string gameType = _tournament.GameType switch
+        private static Label MakeLabel(string text, float size, bool bold, Color color) => new()
+        {
+            Text = text,
+            AutoSize = true,
+            ForeColor = color,
+            Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+            Margin = new Padding(0)
+        };
+
+        private static Label MakeSectionTitle(string text)
+        {
+            var lbl = MakeLabel(text, 12f, true, UiPaint.Gold);
+            lbl.Margin = new Padding(0, 0, 0, 10);
+            return lbl;
+        }
+
+        // Khung thẻ: viền (outer) + nền (inner)
+        private static Panel MakeCardShell(Color border, int borderWidth, out Panel inner)
+        {
+            var outer = new Panel
             {
-                "8-ball" => "Bi-a lỗ 8 bi",
-                "10-ball" => "Bi-a lỗ 10 bi",
-                "carom" => "Carom 3 băng",
-                "libre" => "Libre",
-                _ => "Bi-a lỗ 9 bi"
+                BackColor = border,
+                Padding = new Padding(borderWidth),
+                Dock = DockStyle.Fill
             };
-            string venue = string.IsNullOrWhiteSpace(_tournament.Venue) ? "" : $"      ·      Địa điểm: {_tournament.Venue}";
-            _lblDrawInfo.Text =
-                $"Cơ thủ đã đăng ký: {_participantCount}/{_tournament.MaxParticipants}      ·      " +
-                $"Trạng thái: {StatusText(_tournament.Status)}      ·      Loại bi: {gameType}{venue}";
-
-            _btnDrawKo.Visible = !hasDraw;
-            _btnReset.Visible = hasDraw;
-
-            bool enough = _participantCount >= 2;
-            _btnDrawKo.Enabled = open && enough;
-            _btnReset.Enabled = _tournament.Status != TournamentStatus.Cancelled;
-
-            if (!hasDraw)
+            inner = new Panel
             {
-                _lblDrawHint.Text = !enough
-                    ? "Cần ít nhất 2 cơ thủ đăng ký. Quay lại trang Quản lý giải đấu để thêm cơ thủ."
-                    : "Loại trực tiếp: ghép cặp ngẫu nhiên, thua là bị loại. " +
-                      "Sau khi bốc thăm sẽ không thể thêm/xóa cơ thủ.";
-            }
-            else
-            {
-                _lblDrawHint.Text = HasGroupStage
-                    ? "Giải này được bốc thăm theo thể thức cũ. Bấm HỦY BỐC THĂM để bốc lại."
-                    : "Đã bốc thăm. Chuyển sang tab Loại trực tiếp để nhập kết quả.";
-            }
+                BackColor = UiPaint.Card,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16, 12, 16, 12)
+            };
+            outer.Controls.Add(inner);
+            return outer;
         }
 
-        // ==========================================
-        // SỰ KIỆN NÚT
-        // ==========================================
-        private async void BtnDrawKo_Click(object? sender, EventArgs e)
+        // Tự thu nhỏ chữ để hiện trọn một dòng khi ô bị hẹp
+        private static void FitText(Label lbl, float maxSize = 13f, float minSize = 9f)
         {
-            var confirm = MessageBox.Show(
-                $"Bốc thăm đấu loại trực tiếp cho {_participantCount} cơ thủ?\n\n" +
-                "Sau khi bốc thăm sẽ không thể thêm hoặc xóa cơ thủ khỏi giải.",
-                "Xác nhận bốc thăm", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (confirm != DialogResult.Yes) return;
-
-            await RunAsync(async () =>
+            void Fit()
             {
-                await TournamentService.DrawKnockoutOnlyAsync(_tournamentId);
-                string assignNote = await TryAutoAssignAsync();
-                await ReloadAsync();
-                ShowTab(1);
-                Toast("Đã bốc thăm và lập nhánh đấu." + assignNote);
-            });
-        }
+                if (lbl.Width <= 0) return;
 
-        private async void BtnReset_Click(object? sender, EventArgs e)
-        {
-            bool hasResults = _matches.Any(m => m.Status == MatchStatus.Completed
-                && m.Player1Id.HasValue && m.Player2Id.HasValue);
-
-            var confirm = MessageBox.Show(
-                "Hủy bốc thăm sẽ XÓA toàn bộ nhánh đấu, lịch thi đấu" +
-                (hasResults ? " và các kết quả đã nhập" : "") + ".\n\n" +
-                "Giải sẽ quay về trạng thái \"Sắp diễn ra\". Bạn có chắc không?",
-                "Xác nhận hủy bốc thăm", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (confirm != DialogResult.Yes) return;
-
-            await RunAsync(async () =>
-            {
-                await TournamentService.ResetDrawAsync(_tournamentId);
-                await ReloadAsync();
-                ShowTab(0);
-                Toast("Đã hủy bốc thăm.");
-            });
-        }
-
-        // Đưa các trận đã đủ 2 cơ thủ lên các bàn đang trống (dùng sau khi bốc thăm)
-        private async Task<string> TryAutoAssignAsync()
-        {
-            try
-            {
-                var r = await TournamentService.AutoAssignTablesAsync(_tournamentId);
-                if (r.Assigned == 0)
-                    return r.Waiting > 0 ? " Chưa có bàn trống để xếp." : "";
-
-                return r.Waiting > 0
-                    ? $" Đã xếp {r.Assigned} trận lên bàn, còn {r.Waiting} trận chờ."
-                    : $" Đã xếp {r.Assigned} trận lên bàn.";
-            }
-            catch (Exception ex)
-            {
-                return " Chưa xếp được bàn: " + ex.Message;
-            }
-        }
-
-        private async void BtnAutoAssign_Click(object? sender, EventArgs e)
-        {
-            await RunAsync(async () =>
-            {
-                var r = await TournamentService.AutoAssignTablesAsync(_tournamentId);
-                await ReloadAsync();
-
-                Toast(r.Assigned == 0
-                    ? (r.Waiting > 0
-                        ? "Chưa xếp được trận nào (hết bàn trống hoặc cơ thủ đang bận)."
-                        : "Không có trận nào cần xếp bàn.")
-                    : r.Waiting > 0
-                        ? $"Đã xếp {r.Assigned} trận lên bàn, còn {r.Waiting} trận chờ."
-                        : $"Đã xếp {r.Assigned} trận lên bàn.");
-            });
-        }
-
-        private Task OnAssignAsync(Guid matchId, Guid tableId)
-        {
-            return RunAsync(async () =>
-            {
-                await TournamentService.AssignTableAsync(matchId, tableId);
-                await ReloadAsync();
-                Toast("Đã gán bàn, trận đấu chuyển sang trạng thái đang đấu.");
-            });
-        }
-
-        private Task OnResultAsync(Guid matchId, int score1, int score2)
-        {
-            return RunAsync(async () =>
-            {
-                await TournamentService.UpdateMatchResultAsync(matchId, score1, score2);
-                await ReloadAsync();
-                Toast("Đã lưu kết quả.");
-
-                if (_tournament.Status == TournamentStatus.Completed)
+                float size = maxSize;
+                var font = new Font(lbl.Font.FontFamily, size, lbl.Font.Style);
+                while (size > minSize && TextRenderer.MeasureText(lbl.Text, font).Width > lbl.Width)
                 {
-                    var final = _matches.FirstOrDefault(m => m.RoundName == RoundCode.Knockout(2));
-                    string champion = final?.WinnerId != null
-                        && _players.TryGetValue(final.WinnerId.Value, out var p)
-                        ? p.FullName : "";
-
-                    MessageBox.Show(
-                        champion.Length > 0
-                            ? $"🏆 Giải đấu đã kết thúc!\n\nNhà vô địch: {champion}"
-                            : "🏆 Giải đấu đã kết thúc!",
-                        "Chúc mừng", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    font.Dispose();
+                    size -= 0.5f;
+                    font = new Font(lbl.Font.FontFamily, size, lbl.Font.Style);
                 }
-            });
+                lbl.Font = font;
+            }
+
+            lbl.SizeChanged += (s, e) => Fit();
+            lbl.TextChanged += (s, e) => Fit();
+            Fit();
+        }
+
+        private static Panel MakeInfoCard(string title, out Label value, bool last)
+        {
+            var outer = MakeCardShell(UiPaint.CardBorder, 1, out var inner);
+            outer.Margin = new Padding(0, 0, last ? 0 : 12, 0);
+
+            var tlp = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2
+            };
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var lblTitle = MakeLabel(title, 9f, true, UiPaint.TextMuted);
+            lblTitle.AutoSize = false;
+            lblTitle.Dock = DockStyle.Fill;
+
+            value = MakeLabel("—", 13f, true, UiPaint.TextMain);
+            value.AutoSize = false;
+            value.Dock = DockStyle.Fill;
+            value.AutoEllipsis = true;
+            value.TextAlign = ContentAlignment.MiddleLeft;
+
+            tlp.Controls.Add(lblTitle, 0, 0);
+            tlp.Controls.Add(value, 0, 1);
+            inner.Controls.Add(tlp);
+            return outer;
+        }
+
+        private static Panel MakeFormatCard(FormatInfo f, bool last, out Label tag)
+        {
+            var outer = MakeCardShell(UiPaint.CardBorder, 1, out var inner);
+            outer.Margin = new Padding(0, 0, last ? 0 : 12, 0);
+
+            var tlp = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 4
+            };
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // đủ 2 dòng mô tả
+            tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            // Hàng 0: tên thể thức + nhãn "GIẢI NÀY"
+            var head = new Panel { Dock = DockStyle.Fill, BackColor = UiPaint.Card };
+            var title = MakeLabel(f.Title, 12f, true, UiPaint.TextMain);
+            title.AutoSize = false;
+            title.Dock = DockStyle.Fill;
+            title.TextAlign = ContentAlignment.MiddleLeft;
+
+            tag = new Label
+            {
+                Text = "GIẢI NÀY",
+                AutoSize = true,
+                Dock = DockStyle.Right,
+                BackColor = UiPaint.Gold,
+                ForeColor = Color.FromArgb(20, 20, 20),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Padding = new Padding(8, 4, 8, 4),
+                Visible = false
+            };
+            head.Controls.Add(title);
+            head.Controls.Add(tag);
+
+            // Hàng 1: race
+            var race = MakeLabel($"RACE {f.Race}", 26f, true, UiPaint.Gold);
+            race.AutoSize = false;
+            race.Dock = DockStyle.Fill;
+            race.TextAlign = ContentAlignment.MiddleLeft;
+
+            // Hàng 2: mô tả ngắn
+            var tagline = MakeLabel($"Ai thắng {f.Race} ván trước thắng trận.  {f.Tagline}", 9f, false, UiPaint.TextMuted);
+            tagline.AutoSize = false;
+            tagline.Dock = DockStyle.Fill;
+
+            // Hàng 3: luật
+            var rules = MakeLabel(string.Join("\n\n", f.Rules.Select(r => "•  " + r)), 9.5f, false, UiPaint.TextMain);
+            rules.AutoSize = false;
+            rules.Dock = DockStyle.Fill;
+
+            tlp.Controls.Add(head, 0, 0);
+            tlp.Controls.Add(race, 0, 1);
+            tlp.Controls.Add(tagline, 0, 2);
+            tlp.Controls.Add(rules, 0, 3);
+            inner.Controls.Add(tlp);
+            return outer;
         }
     }
 }

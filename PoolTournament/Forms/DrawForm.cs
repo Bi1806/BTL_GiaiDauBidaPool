@@ -298,6 +298,7 @@ namespace PoolTournament.Forms
         private Button _btnAssign = null!;
         private Button _btnUnassign = null!;
         private NumericUpDown _nudS1 = null!;
+        private Label _lblScore = null!;
         private NumericUpDown _nudS2 = null!;
         private Button _btnSave = null!;
 
@@ -764,8 +765,8 @@ namespace PoolTournament.Forms
 
             var rowB = MakeFlow(Panel2);
 
-            var lblScore = MakeLabel($"Tỉ số (đua {TournamentService.RaceTo}):", 10f, UiPaint.TextMuted);
-            lblScore.Margin = new Padding(0, S(10), S(6), 0);
+            _lblScore = MakeLabel("Tỉ số:", 10f, UiPaint.TextMuted);
+            _lblScore.Margin = new Padding(0, S(10), S(6), 0);
 
             _nudS1 = MakeScoreBox();
             var dash = MakeLabel("-", 12f, Color.White, true);
@@ -775,7 +776,7 @@ namespace PoolTournament.Forms
             _btnSave = MakeButton("LƯU KẾT QUẢ", S(150), S(32), Ok, Color.White);
             _btnSave.Click += BtnSave_Click;
 
-            rowB.Controls.AddRange(new Control[] { lblScore, _nudS1, dash, _nudS2, _btnSave });
+            rowB.Controls.AddRange(new Control[] { _lblScore, _nudS1, dash, _nudS2, _btnSave });
 
             barLayout.Controls.Add(_lblSelected, 0, 0);
             barLayout.Controls.Add(rowA, 0, 1);
@@ -975,10 +976,23 @@ namespace PoolTournament.Forms
             return cb;
         }
 
+        // Race theo loại bi của giải đang chọn: 8 bi = 8, 9 bi = 9, 10 bi = 10
+        private int CurrentRace => TournamentService.RaceFor(_tournament);
+
+        private void ApplyRaceToScoreInputs()
+        {
+            if (_nudS1 == null || _nudS2 == null || _lblScore == null) return;
+
+            int race = CurrentRace;
+            _nudS1.Maximum = race;
+            _nudS2.Maximum = race;
+            _lblScore.Text = $"Tỉ số (đua tới {race}):";
+        }
+
         private static NumericUpDown MakeScoreBox() => new()
         {
             Minimum = 0,
-            Maximum = TournamentService.RaceTo,
+            Maximum = 10, // race lớn nhất (10 bi); giới hạn thật theo loại bi của giải được đặt ở ApplyRaceToScoreInputs
             Value = 0,
             Width = S(64),
             BackColor = UiPaint.Card,
@@ -1143,6 +1157,7 @@ namespace PoolTournament.Forms
 
             _tableOverviews = await TableService.GetTablesOverviewAsync();
 
+            ApplyRaceToScoreInputs();   // đặt race theo loại bi của giải vừa chọn
             RefreshUi();
         }
 
@@ -1589,8 +1604,8 @@ namespace PoolTournament.Forms
             _btnUnassign.Enabled = canEdit && m.TableId.HasValue && m.Status == MatchStatus.Ongoing;
 
             bool hasScore = m.Status == MatchStatus.Completed || m.Status == MatchStatus.Ongoing;
-            _nudS1.Value = hasScore ? Math.Clamp(m.ScorePlayer1, 0, TournamentService.RaceTo) : 0;
-            _nudS2.Value = hasScore ? Math.Clamp(m.ScorePlayer2, 0, TournamentService.RaceTo) : 0;
+            _nudS1.Value = hasScore ? Math.Clamp(m.ScorePlayer1, 0, CurrentRace) : 0;
+            _nudS2.Value = hasScore ? Math.Clamp(m.ScorePlayer2, 0, CurrentRace) : 0;
             _nudS1.Enabled = _nudS2.Enabled = _btnSave.Enabled = canEdit && ready;
         }
 
@@ -1733,7 +1748,7 @@ namespace PoolTournament.Forms
             int s1 = (int)_nudS1.Value;
             int s2 = (int)_nudS2.Value;
 
-            int race = TournamentService.RaceTo;
+            int race = CurrentRace;
             if (Math.Max(s1, s2) != race || Math.Min(s1, s2) >= race)
             {
                 MessageBox.Show(

@@ -260,7 +260,8 @@ namespace PoolTournament.Forms
                 (matchId, s1, s2) => Run(() => TournamentService.UpdateMatchResultAsync(matchId, s1, s2)));
             dlg.Controls.Add(board);
             board.SetData(new List<MatchModel> { match }, _players, new Dictionary<Guid, string>(), _tables,
-                _tournament.Status == TournamentStatus.Ongoing);
+                _tournament.Status == TournamentStatus.Ongoing,
+                TournamentService.RaceFor(_tournament));
 
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
 

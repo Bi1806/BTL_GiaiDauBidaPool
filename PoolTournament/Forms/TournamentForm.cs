@@ -48,9 +48,7 @@ namespace PoolTournament
         {
             new("8-ball", "Bi-a lỗ 8 bi"),
             new("9-ball", "Bi-a lỗ 9 bi"),
-            new("10-ball", "Bi-a lỗ 10 bi"),
-            new("carom", "Carom 3 băng"),
-            new("libre", "Libre")
+            new("10-ball", "Bi-a lỗ 10 bi")
         };
 
         private static readonly StatusItem[] Statuses =
@@ -115,17 +113,7 @@ namespace PoolTournament
             InitializeComponent();
             BuildUi();
 
-            this.Load += async (s, e) =>
-            {
-                bool canManage = AuthSession.CanManageTournaments;
-                btnAdd.Visible = canManage;
-                btnUpdate.Visible = canManage;
-                btnDelete.Visible = canManage;
-                btnAddPlayer.Visible = canManage;
-                btnRemovePlayer.Visible = canManage;
-
-                await RunAsync(LoadDataAsync);
-            };
+            this.Load += async (s, e) => await RunAsync(LoadDataAsync);
         }
 
         private TournamentModel? CurrentTournament =>
@@ -195,16 +183,20 @@ namespace PoolTournament
             panel.Controls.Add(title);
             panel.Controls.Add(subtitle);
 
-            btnOpen = MakeButton(panel, "▶  VÀO GIẢI", 0, 0, 120, 38, Gold, Color.Black);
+            // Nút xem chi tiết giải: icon "i" + chữ phía sau (vẽ bằng code nên nét đều ở mọi font)
+            btnOpen = MakeButton(panel, "", 0, 0, 150, 38, Gold, Color.Black);
             btnOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnOpen.Top = 10;
-            btnOpen.Left = panel.Width - 120;
+            btnOpen.Left = panel.Width - btnOpen.Width;
+            btnOpen.AccessibleName = "Xem chi tiết giải đấu";
+            btnOpen.Paint += PaintDetailIcon;
             btnOpen.Click += BtnOpen_Click;
+            new ToolTip().SetToolTip(btnOpen, "Xem chi tiết giải đấu");
 
             btnRefresh = MakeButton(panel, "⟳  TẢI LẠI", 0, 0, 110, 38, UiPaint.CardBorder, UiPaint.TextMain);
             btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRefresh.Top = 10;
-            btnRefresh.Left = panel.Width - 242;
+            btnRefresh.Left = panel.Width - btnOpen.Width - 10 - btnRefresh.Width;
             btnRefresh.Click += async (s, e) => await RunAsync(LoadDataAsync);
 
             panel.Resize += (s, e) =>
@@ -213,6 +205,39 @@ namespace PoolTournament
                 btnRefresh.Left = panel.Width - btnOpen.Width - 10 - btnRefresh.Width;
             };
             return panel;
+        }
+
+        private static void PaintDetailIcon(object? sender, PaintEventArgs e)
+        {
+            if (sender is not Button btn) return;
+
+            const string caption = "CHI TIẾT GIẢI";
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            // Canh giữa cả cụm (icon + khoảng cách + chữ) trong nút
+            int d = (int)(btn.Height * 0.58f);
+            int gap = d / 3;
+            Size textSize = TextRenderer.MeasureText(g, caption, btn.Font, Size.Empty, flags);
+            int x = (btn.Width - (d + gap + textSize.Width)) / 2;
+            int y = (btn.Height - d) / 2;
+            Color color = btn.Enabled ? btn.ForeColor : SystemColors.GrayText;
+
+            using (var pen = new Pen(color, d * 0.09f))
+                g.DrawEllipse(pen, x, y, d, d);
+
+            using (var brush = new SolidBrush(color))
+            {
+                float w = d * 0.12f;
+                float cx = x + d / 2f;
+                g.FillEllipse(brush, cx - w / 2, y + d * 0.21f, w, w);      // chấm chữ i
+                g.FillRectangle(brush, cx - w / 2, y + d * 0.43f, w, d * 0.36f); // thân chữ i
+            }
+
+            var textPoint = new Point(x + d + gap, (btn.Height - textSize.Height) / 2);
+            TextRenderer.DrawText(g, caption, btn.Font, textPoint, color, flags);
         }
 
         private Panel BuildSummaryRow()
@@ -322,7 +347,7 @@ namespace PoolTournament
             cboFilter.SelectedIndexChanged += async (s, e) => await RebindGridAsync(false);
             left.Controls.Add(cboFilter);
 
-            // Bộ lọc theo loại bi (8/9/10 bi, carom, libre), đặt cạnh bộ lọc trạng thái
+            // Bộ lọc theo loại bi (8/9/10 bi), đặt cạnh bộ lọc trạng thái
             cboGameFilter = new ComboBox
             {
                 Location = new Point(467, 12),
@@ -1085,8 +1110,6 @@ namespace PoolTournament
         // ==========================================
         private async void BtnAdd_Click(object? sender, EventArgs e)
         {
-            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
-
             if (!ValidateInputs(isUpdate: false)) return;
 
             await RunAsync(async () =>
@@ -1118,8 +1141,6 @@ namespace PoolTournament
 
         private async void BtnUpdate_Click(object? sender, EventArgs e)
         {
-            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
-
             if (!_selectedId.HasValue)
             {
                 Warn("Vui lòng chọn giải đấu cần sửa từ danh sách!");
@@ -1208,8 +1229,6 @@ namespace PoolTournament
 
         private async void BtnDelete_Click(object? sender, EventArgs e)
         {
-            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
-
             var tournament = CurrentTournament;
             if (tournament == null)
             {
@@ -1307,8 +1326,6 @@ namespace PoolTournament
 
         private async void BtnAddPlayer_Click(object? sender, EventArgs e)
         {
-            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
-
             var tournament = CurrentTournament;
             if (tournament == null)
             {
@@ -1412,8 +1429,6 @@ namespace PoolTournament
 
         private async void BtnRemovePlayer_Click(object? sender, EventArgs e)
         {
-            if (!AuthSession.EnsurePermission(AuthSession.CanManageTournaments, "quản lý giải đấu", this)) return;
-
             var tournament = CurrentTournament;
             if (tournament == null) return;
 
