@@ -166,7 +166,7 @@ flowchart LR
   - Ghi đè ngày bắt đầu xếp lịch (`schedule_start_date`; nếu bỏ tick thì dùng `start_date` của giải).
 - `TournamentModel`: bổ sung 6 cột cấu hình lịch; `TournamentService`: `ScheduleConfig`, `ValidateConfig`, `GetScheduleConfigAsync`, `SaveScheduleConfigAsync`, `AutoScheduleCoreAsync`.
 - **Tự động xếp lịch** Giai đoạn 2 dùng cấu hình lưu trên giải: chỉ xếp trong khung giờ mở/đóng, không vượt quá `end_date`, tôn trọng thời lượng/nghỉ bàn/nghỉ cơ thủ, vẫn chặn trùng bàn/cơ thủ liên giải và giữ thứ tự vòng đấu.
-- **Xếp thủ công**: khi chọn giải, thời lượng tự động lấy theo cấu hình giải; nếu giờ xếp nằm ngoài khung giờ/ngày của giải thì hiển thị cảnh báo `WINDOW_WARN` (cho phép xác nhận bỏ qua), xung đột cứng `TABLE`/`PLAYER` vẫn bị chặn.
+- **Xếp thủ công**: khi chọn giải, thời lượng tự động lấy theo cấu hình giải; giờ nằm ngoài khung giờ mở/đóng hoặc ngoài ngày bắt đầu–kết thúc của giải bị **chặn** (`WINDOW`), xung đột cứng `TABLE`/`PLAYER` cũng bị chặn; chỉ cảnh báo mềm (`*_WARN`) cho phép người dùng cân nhắc rồi xác nhận.
 - Migration: `docs/04_schedule_phase2.sql` (chạy sau `03_schedule_phase1.sql` trong Supabase SQL Editor).
 
 ### 8. Giai đoạn 3 — Bộ tab theo thời gian và xuất lịch nâng cao
@@ -179,9 +179,10 @@ flowchart LR
 
 ### 9. Bổ sung dữ liệu thời gian, tìm kiếm/lọc và phân loại theo thời gian
 - **Bổ sung thời gian cho trận đã có đủ 2 cơ thủ + bàn + trạng thái `ongoing`/`completed` nhưng thiếu `scheduled_time`**:
-  - `TournamentService.BackfillPlayedMatchTimesAsync()` chạy tự động khi mở màn hình Lịch thi đấu: `ongoing` lấy `tables.updated_at` (nếu hợp lệ trong 24h) hoặc đầu giờ hiện tại; `completed` dựng lại theo thứ tự vòng/trận trên từng bàn, sát thời điểm hiện tại, tránh đè lên trận đã có lịch.
-  - Từ nay `AssignTableAsync` (bắt đầu trận) và `UpdateScoreAsync` (chốt trận) cũng tự gán thời gian nếu trận chưa có lịch.
-  - Script DB tương ứng: `docs/05_backfill_match_times.sql` (chạy trong Supabase SQL Editor nếu muốn sửa trực tiếp).
+  - `TournamentService.BackfillPlayedMatchTimesAsync()` chạy tự động khi mở màn hình Lịch thi đấu: chỉ tìm slot **hợp lệ** (trong khung giờ & ngày giải, có nghỉ bàn ≥ 7 phút, nghỉ cơ thủ ≥ 45 phút, không trùng bàn/cơ thủ kể cả liên giải); không còn dựng giờ tùy tiện ngoài khung giờ.
+  - `TournamentService.NormalizeScheduleWindowAsync()` chạy cùng lúc tải lại trang: tự đưa các trận đang nằm ngoài khung giờ/ngày giải về slot gần nhất hợp lệ.
+  - `AssignTableAsync` (bắt đầu trận) và `UpdateMatchResultAsync` (chốt trận) khi suy thời gian thực tế cũng kẹt trong khung giờ/ngày của giải (`LiveInferredSlotAsync`).
+  - Script DB tương ứng: `docs/05_backfill_match_times.sql` (không tạo giờ giả; dọn lịch ngoài khung để ứng dụng xếp lại).
 - **Thanh tìm kiếm**: từ khóa khớp tên cơ thủ 1, cơ thủ 2 hoặc tên giải đấu (không phân biệt hoa thường).
 - **Bộ lọc**: theo vòng (`GROUP`, `KO_16`, `KO_8`, `KO_4`, `KO_2`), số trận, bàn, trạng thái (`Chờ`, `Đang đấu`, `Xong`, **`Chưa xếp lịch`**), và thời gian diễn ra (`Mọi thời gian` / `Theo ngày` / `Theo năm` / `Khoảng thời gian` từ–đến). Áp dụng cho cả 3 tab.
 - **3 tab theo thời gian** (tự làm mới mỗi 60 giây, nhấp đúp để chọn trận trên tab Tất cả):
@@ -189,3 +190,10 @@ flowchart LR
   - **Vừa diễn ra**: trận đã diễn ra trong **5 tiếng trước** (đã xong hoặc đang trong khung giờ thi đấu) + trận **Đang diễn ra** (`ongoing`).
   - **Sắp diễn ra**: trận bắt đầu trong **5 tiếng tiếp theo**.
 - **Chưa có xem trước khi chốt cho «Tự động xếp lịch»**: hiện vẫn hỏi xác nhận rồi ghi thẳng vào DB (chưa làm theo yêu cầu tạm hoãn).
+
+### 10. Hỗ trợ xếp lịch thủ công & giao diện Lịch thi đấu
+- **Chọn bàn trước**: `ScheduleSlotFinder`/`SuggestSlotForTableAsync` tự đề xuất giờ **gần nhất so với hiện tại** mà vẫn nằm trong ngày bắt đầu–kết thúc và khung giờ của giải, cách trận trước/trận sau trên bàn ~7–10 phút (tối thiểu `max(break_minutes, 7)`), nghỉ cơ thủ ≥ `max(min_rest_minutes, duration)` (mặc định 45 phút), không trùng lịch kể cả liên giải.
+- **Nhất quán múi giờ**: `FromDbLocal`/`ToDbUtc` chuẩn hóa `DateTimeKind` trả về từ PostgREST (`DateTimeStyles.AdjustToUniversal`, `Unspecified` nhưng đã là giờ +07) để mọi phép so sánh khung giờ, hiển thị lịch và lưu DB không bị lệch 7 tiếng.
+- **Sửa sau khi đề xuất**: nếu người dùng đổi giờ dẫn đến 2 trận liên tiếp / không đủ thời gian nghỉ (kể cả liên giải), `ValidateScheduleAsync` phát sinh `REST_WARN`, `TABLE_REST_WARN` và hỏi xác nhận để cân nhắc sắp xếp lại trước khi lưu.
+- **Chọn thời gian trước**: chặn ngay nếu trùng lịch cơ thủ/bàn, ngoài khung giờ mở/đóng hoặc ngoài ngày bắt đầu–kết thúc giải (`WINDOW`, `TABLE`, `PLAYER`, `TABLE_STATUS`); nếu thiếu thời gian nghỉ thì cảnh báo để cân nhắc; sau đó `FindFeasibleTablesAsync` tìm các bàn khả thi và mở `TableChoiceDialog` để người dùng chọn bàn.
+- **Nút & giao diện**: «Tải lại» chỉ tải lại dữ liệu khi nhấn (không reload định kỳ), mặc định nền xanh navi, rơ chuột xanh dương, khi nhấn thêm viền sáng; «Nhập tỉ số» nền xanh lá đậm chữ trắng (popup đồng nhất tông Midnight Navy & font Segoe UI với form lịch); «Xuất lịch» nền xanh dương chữ trắng. Các ô datetime «Bắt đầu» và «Thời gian» hiển thị đủ `dd/MM/yyyy HH:mm:ss`; các dropdown «Bàn», «Vòng», «Trạng thái», «Giải đấu» và ô «Cơ thủ» khớp độ rộng với cột tương ứng trong bảng. `ScheduleConfigDialog` tách dòng tiêu đề và tên giải cố định chiều cao (`AutoEllipsis`), nhãn các ô cấu hình không tự xuống dòng nên không bị khuất dù tên giải dài hay ngắn.

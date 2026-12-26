@@ -4,53 +4,18 @@ using PoolTournament.Services;
 
 namespace PoolTournament.Forms
 {
-    public class ScheduleForm : Form
+    public partial class ScheduleForm : Form
     {
-        // Hàng 1: chọn giải & soạn lịch cho trận đang chọn
-        private readonly ComboBox _cboTournament = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        private readonly DateTimePicker _dtDate = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yyyy HH:mm", ShowUpDown = false, Width = 160 };
-        private readonly NumericUpDown _nudMinutes = new() { Minimum = 15, Maximum = 300, Value = TournamentService.DefaultMatchMinutes, Width = 65 };
-        private readonly ComboBox _cboTable = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
-        private readonly Button _btnScore = UiTheme.MakeButton("Nhập tỉ số", 105, 34, UiPaint.Accent, Color.White);
-        private readonly Button _btnReload = UiTheme.MakeButton("Tải lại", 82, 34, UiTheme.InputBg, Color.White);
-        private readonly Button _btnAuto = UiTheme.MakeButton("Tự động xếp lịch", 140, 34, UiTheme.Gold, Color.Black);
-        private readonly Button _btnSave = UiTheme.MakeButton("Lưu lịch", 92, 34, Color.FromArgb(40, 120, 70), Color.White);
-        private readonly Button _btnClear = UiTheme.MakeButton("Bỏ lịch", 82, 34, UiTheme.Danger, Color.White);
-        private readonly Button _btnConfig = UiTheme.MakeButton("Cấu hình lịch", 115, 34, UiTheme.InputBg, Color.White);
-        private readonly Button _btnExport = UiTheme.MakeButton("Xuất lịch ▾", 105, 34, UiTheme.InputBg, Color.White);
-        private readonly ContextMenuStrip _exportMenu = new();
-
-        // Hàng 2: tìm kiếm & bộ lọc
-        private readonly TextBox _txtSearch = new() { Width = 175, BackColor = UiTheme.InputBg, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
-        private readonly ComboBox _cboRound = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
-        private readonly TextBox _txtMatchNo = new() { Width = 62, BackColor = UiTheme.InputBg, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
-        private readonly ComboBox _cboFilterTable = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 125 };
-        private readonly ComboBox _cboStatus = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 115 };
-        private readonly ComboBox _cboDateMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
-        private readonly DateTimePicker _dtFilterDate = new() { Format = DateTimePickerFormat.Short, Width = 112 };
-        private readonly NumericUpDown _nudYear = new() { Minimum = 2000, Maximum = 2100, Value = DateTime.Today.Year, Width = 72 };
-        private readonly DateTimePicker _dtFrom = new() { Format = DateTimePickerFormat.Short, Width = 110 };
-        private readonly DateTimePicker _dtTo = new() { Format = DateTimePickerFormat.Short, Width = 110 };
-        private readonly FlowLayoutPanel _dateInputs = new() { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 20, 0, 0) };
-
-        // 3 tab: Tất cả / Vừa diễn ra / Sắp diễn ra
-        private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
-        private readonly DataGridView _gridAll = new() { Dock = DockStyle.Fill };
-        private readonly DataGridView _gridRecent = new() { Dock = DockStyle.Fill };
-        private readonly DataGridView _gridUpcoming = new() { Dock = DockStyle.Fill };
-        private readonly Label _lblAllHint = new() { AutoSize = true, ForeColor = UiPaint.TextMuted, Padding = new Padding(4, 6, 0, 4) };
-        private readonly Label _lblRecentHint = new() { AutoSize = true, ForeColor = UiPaint.TextMuted, Padding = new Padding(4, 6, 0, 4) };
-        private readonly Label _lblUpcomingHint = new() { AutoSize = true, ForeColor = UiPaint.TextMuted, Padding = new Padding(4, 6, 0, 4) };
-        private readonly Label _lblStatus = new() { AutoSize = true, ForeColor = UiTheme.Muted, Padding = new Padding(0, 8, 0, 0) };
-        private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 60_000 };
-
         private List<ScheduleRow> _rows = new();
         private List<ScheduleRow> _rowsAll = new();
         private List<ScheduleRow> _rowsRecent = new();
         private List<ScheduleRow> _rowsUpcoming = new();
         private List<TableItem> _tables = new();
         private bool _busy;
+        private bool _suppressEditorEvents;
         private Guid? _selectedMatchId;
+        private DateTime? _suggestedStart;
+        private DateTime _lastAcceptedStart;
         private string _configSummary = "";
         private ScheduleConfig? _config;
         private string _tourTitle = "(Tất cả giải đấu)";
@@ -82,16 +47,11 @@ namespace PoolTournament.Forms
 
         public ScheduleForm()
         {
-            Text = "Lịch thi đấu";
-            BackColor = UiPaint.Bg;
-            ForeColor = UiPaint.TextMain;
-            Dock = DockStyle.Fill;
-            Font = new Font("Segoe UI", 9.5f);
-
-            InitFilterChoices();
-            BuildUi();
+            InitializeComponent();
             WireEvents();
+            _lastAcceptedStart = _dtDate.Value;
 
+            // Không reload định kỳ; tải khi mở/chuyển lại trang hoặc nhấn "Tải lại"
             Load += async (_, _) => { ApplyPermissions(); await ReloadAsync(); };
             VisibleChanged += async (_, _) =>
             {
@@ -101,117 +61,8 @@ namespace PoolTournament.Forms
                     if (!_busy) await ReloadAsync();
                 }
             };
-            _refreshTimer.Tick += (_, _) => { if (Visible && !_busy) ApplyFilters(); };
-            _refreshTimer.Start();
-        }
-
-        private void BuildUi()
-        {
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(14) };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-
-            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent };
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 345));
-            var title = new Label
-            {
-                Dock = DockStyle.Fill,
-                Text = "LỊCH THI ĐẤU\nTìm kiếm, lọc theo vòng/trận/bàn/trạng thái/thời gian, xếp lịch thủ công & tự động.",
-                ForeColor = UiPaint.TextMain,
-                Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-                AutoSize = false
-            };
-            var headerBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
-            headerBtns.Controls.AddRange(new Control[] { _btnScore, _btnConfig, _btnExport });
-            header.Controls.Add(title, 0, 0);
-            header.Controls.Add(headerBtns, 1, 0);
-
-            var filters1 = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, BackColor = Color.Transparent };
-            filters1.Controls.Add(MakeField("Giải đấu", _cboTournament));
-            filters1.Controls.Add(MakeField("Bắt đầu", _dtDate));
-            filters1.Controls.Add(MakeField("Phút/trận", _nudMinutes));
-            filters1.Controls.Add(MakeField("Bàn (trận chọn)", _cboTable));
-            var btnPanel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 18, 0, 0) };
-            btnPanel.Controls.AddRange(new Control[] { _btnReload, _btnAuto, _btnSave, _btnClear });
-            filters1.Controls.Add(btnPanel);
-
-            var filters2 = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, BackColor = Color.Transparent };
-            filters2.Controls.Add(MakeField("Tìm cơ thủ / giải đấu", _txtSearch));
-            filters2.Controls.Add(MakeField("Vòng", _cboRound));
-            filters2.Controls.Add(MakeField("Trận #", _txtMatchNo));
-            filters2.Controls.Add(MakeField("Bàn lọc", _cboFilterTable));
-            filters2.Controls.Add(MakeField("Trạng thái", _cboStatus));
-            filters2.Controls.Add(MakeField("Thời gian", _cboDateMode, _dateInputs));
-
-            var tabAll = MakeTab("Tất cả", _lblAllHint, _gridAll, showDuring: false);
-            var tabRecent = MakeTab("Vừa diễn ra", _lblRecentHint, _gridRecent, showDuring: true);
-            var tabUpcoming = MakeTab("Sắp diễn ra", _lblUpcomingHint, _gridUpcoming, showDuring: true);
-            _tabs.TabPages.AddRange(new[] { tabAll, tabRecent, tabUpcoming });
-
-            root.Controls.Add(header, 0, 0);
-            root.Controls.Add(filters1, 0, 1);
-            root.Controls.Add(filters2, 0, 2);
-            root.Controls.Add(_tabs, 0, 3);
-            root.Controls.Add(_lblStatus, 0, 4);
-            Controls.Add(root);
-        }
-
-        private static TabPage MakeTab(string name, Label hint, DataGridView grid, bool showDuring)
-        {
-            ConfigureGrid(grid, showDuring);
-            var page = new TabPage(name) { BackColor = UiPaint.Bg, Padding = new Padding(4) };
-            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            body.Controls.Add(hint, 0, 0);
-            body.Controls.Add(grid, 0, 1);
-            page.Controls.Add(body);
-            return page;
-        }
-
-        private static void ConfigureGrid(DataGridView grid, bool showDuring)
-        {
-            UiTheme.StyleGrid(grid);
-            grid.AutoGenerateColumns = false;
-            grid.Columns.Clear(); // chỉ thêm đúng các cột dưới đây, không đặt ColumnCount
-            if (showDuring) grid.Columns.Add(UiTheme.Col("during", "Giai đoạn", 11, true));
-            grid.Columns.Add(UiTheme.Col("time", "Thời gian", 18));
-            grid.Columns.Add(UiTheme.Col("table", "Bàn", 10));
-            grid.Columns.Add(UiTheme.Col("round", "Vòng", 12));
-            grid.Columns.Add(UiTheme.Col("m", "Trận", 6, true));
-            grid.Columns.Add(UiTheme.Col("p1", "Cơ thủ 1", 17));
-            grid.Columns.Add(UiTheme.Col("p2", "Cơ thủ 2", 17));
-            grid.Columns.Add(UiTheme.Col("status", "Trạng thái", 10, true));
-            grid.Columns.Add(UiTheme.Col("tour", "Giải đấu", 16));
-        }
-
-        private Control MakeField(string label, Control input, Control? extra = null)
-        {
-            var p = new Panel { AutoSize = true, Margin = new Padding(0, 0, 10, 0) };
-            var l = new Label { Text = label, AutoSize = true, ForeColor = UiPaint.TextMuted, Location = new Point(0, 0) };
-            input.Location = new Point(0, 20);
-            StyleInput(input);
-            p.Controls.Add(l);
-            p.Controls.Add(input);
-            if (extra != null)
-            {
-                extra.Location = new Point(input.Right + 8, 20);
-                p.Controls.Add(extra);
-            }
-            p.Height = 58;
-            return p;
-        }
-
-        private static void StyleInput(Control c)
-        {
-            if (c is ComboBox cb) { cb.BackColor = UiTheme.InputBg; cb.ForeColor = Color.White; cb.FlatStyle = FlatStyle.Flat; }
-            else if (c is DateTimePicker dt) { dt.CalendarMonthBackground = UiTheme.InputBg; }
-            else if (c is NumericUpDown nud) { nud.BackColor = UiTheme.InputBg; nud.ForeColor = Color.White; }
-            else if (c is TextBox tb) { tb.BorderStyle = BorderStyle.FixedSingle; }
+            Shown += (_, _) => SyncFilterWidthsToGrid();
+            _tabs.ClientSizeChanged += (_, _) => SyncFilterWidthsToGrid();
         }
 
         private void WireEvents()
@@ -228,6 +79,32 @@ namespace PoolTournament.Forms
             _btnAuto.Click += async (_, _) => await AutoAsync();
             _btnConfig.Click += async (_, _) => await OpenConfigAsync();
             _btnScore.Click += async (_, _) => await OpenScoreForSelectedAsync();
+
+            // Xếp lịch thủ công: chọn bàn trước -> đề xuất giờ; chọn giờ trước -> kiểm tra & liệt kê bàn khả thi
+            _cboTable.SelectedIndexChanged += async (_, _) =>
+            {
+                if (_suppressEditorEvents || _busy) return;
+                await OnTableChosenAsync();
+            };
+            _dtDate.ValueChanged += (_, _) =>
+            {
+                if (_suppressEditorEvents || _busy) return;
+                _timeChoiceTimer.Stop();
+                _timeChoiceTimer.Start();
+            };
+            _timeChoiceTimer.Tick += async (_, _) =>
+            {
+                _timeChoiceTimer.Stop();
+                if (_suppressEditorEvents || _busy) return;
+                await OnTimeChosenAsync();
+            };
+            _nudMinutes.ValueChanged += (_, _) =>
+            {
+                if (_suppressEditorEvents || _busy) return;
+                _timeChoiceTimer.Stop();
+                _timeChoiceTimer.Start();
+            };
+
             // Tìm kiếm & bộ lọc
             _txtSearch.TextChanged += (_, _) => ApplyFilters();
             _txtMatchNo.TextChanged += (_, _) => ApplyFilters();
@@ -248,12 +125,19 @@ namespace PoolTournament.Forms
                 {
                     if (grid.CurrentRow?.Tag is Guid id)
                     {
-                        _tabs.SelectedIndex = 0;
+                        SelectTab(0);
                         Reselect(id);
                     }
                 };
             }
-            _tabs.SelectedIndexChanged += (_, _) => SyncSelectionToEditor();
+            _btnTabAll.Click += (_, _) => SelectTab(0);
+            _btnTabRecent.Click += (_, _) => SelectTab(1);
+            _btnTabUpcoming.Click += (_, _) => SelectTab(2);
+            _tabs.SelectedIndexChanged += (_, _) =>
+            {
+                UpdateTabStrip();
+                SyncSelectionToEditor();
+            };
 
             // Xuất lịch theo tab đang xem
             _btnExport.Click += (_, _) => _exportMenu.Show(_btnExport, new Point(0, _btnExport.Height));
@@ -266,16 +150,18 @@ namespace PoolTournament.Forms
             bool canSchedule = AuthSession.CanManageSchedule;
             bool canScore = AuthSession.CanUpdateMatchScore;
 
-            _btnAuto.Visible = canSchedule;
-            _btnSave.Visible = canSchedule;
-            _btnClear.Visible = canSchedule;
-            _btnConfig.Visible = canSchedule;
+            // Nút không được phép nhấn thì mờ đi thay vì ẩn (đồng nhất PlayerForm)
+            _btnAuto.Enabled = canSchedule;
+            _btnSave.Enabled = canSchedule;
+            _btnClear.Enabled = canSchedule;
+            _btnConfig.Enabled = canSchedule && (SelectedTournamentId().HasValue || _selectedMatchId.HasValue);
             _dtDate.Enabled = canSchedule;
             _nudMinutes.Enabled = canSchedule;
             _cboTable.Enabled = canSchedule;
 
-            _btnScore.Visible = canScore;
-            _btnExport.Visible = AuthSession.IsAdmin || AuthSession.IsReferee;
+            _btnScore.Enabled = canScore && _selectedMatchId.HasValue;
+            _btnExport.Enabled = AuthSession.IsAdmin || AuthSession.IsReferee;
+            SyncSelectionToEditor();
         }
         private DataGridView ActiveGrid() => _tabs.SelectedIndex switch
         {
@@ -307,8 +193,9 @@ namespace PoolTournament.Forms
             }
             else if (col == "time")
             {
-                e.Value = row.ScheduledTime.HasValue
-                    ? $"{row.ScheduledTime.Value.ToLocalTime():dd/MM/yyyy HH:mm} - {row.ScheduledEndTime?.ToLocalTime():HH:mm}"
+                var r = source[e.RowIndex];
+                e.Value = r.StartLocal.HasValue
+                    ? $"{r.StartLocal.Value:dd/MM/yyyy HH:mm} - {r.EndLocal:HH:mm}"
                     : "(Chưa xếp)";
                 e.FormattingApplied = true;
             }
@@ -325,23 +212,27 @@ namespace PoolTournament.Forms
         {
             if (_busy) return;
             _busy = true;
+            _btnReload.Enabled = false;
             try
             {
                 _lblStatus.Text = "Đang tải dữ liệu...";
                 if (SupabaseClient.Instance == null) await SupabaseClient.InitializeAsync();
-                int fixedCount = await TournamentService.BackfillPlayedMatchTimesAsync();
+                int backfilled = await TournamentService.BackfillPlayedMatchTimesAsync();
+                int normalized = await TournamentService.NormalizeScheduleWindowAsync();
                 await LoadTournamentsAsync();
                 await LoadTablesAsync();
                 await ApplyTournamentConfigAsync();
                 await LoadRowsAsync();
-                if (fixedCount > 0) _lblStatus.Text += $" | Đã bổ sung thời gian cho {fixedCount} trận đã đấu.";
+                _lblStatus.Text = "Đã tải lại lịch thi đấu.";
+                if (backfilled > 0 || normalized > 0)
+                    _lblStatus.Text += $" | Đã chuẩn hóa lịch: bổ sung {backfilled} trận, đưa về khung giờ giải {normalized} trận.";
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, "Lịch thi đấu", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 _lblStatus.Text = "Tải dữ liệu thất bại.";
             }
-            finally { _busy = false; }
+            finally { _busy = false; _btnReload.Enabled = true; }
         }
 
         private async Task LoadTournamentsAsync()
@@ -377,42 +268,6 @@ namespace PoolTournament.Forms
             _cboFilterTable.Items.Add(new TableItem(null, "(Tất cả bàn)"));
             foreach (var t in _tables) _cboFilterTable.Items.Add(t);
             _cboFilterTable.SelectedIndex = 0;
-        }
-
-        private void InitFilterChoices()
-        {
-            _cboRound.Items.Clear();
-            _cboRound.Items.Add(new RoundItem("", "(Tất cả vòng)"));
-            foreach (var code in new[] { RoundCode.Knockout(64), RoundCode.Knockout(32), RoundCode.Knockout(16), RoundCode.Knockout(8), RoundCode.Knockout(4), RoundCode.Knockout(2) })
-                _cboRound.Items.Add(new RoundItem(code, RoundCode.Display(code)));
-            _cboRound.SelectedIndex = 0;
-
-            _cboStatus.Items.Clear();
-            _cboStatus.Items.AddRange(new object[] { "(Tất cả)", "Chờ", "Đang đấu", "Xong", "Chưa xếp lịch" });
-            _cboStatus.SelectedIndex = 0;
-
-            _cboDateMode.Items.Clear();
-            _cboDateMode.Items.AddRange(new object[] { "Mọi thời gian", "Theo ngày", "Theo năm", "Khoảng thời gian" });
-            _cboDateMode.SelectedIndex = 0;
-
-            _dtFrom.Value = DateTime.Today.AddDays(-7);
-            _dtTo.Value = DateTime.Today;
-            _dtFilterDate.Value = DateTime.Today;
-            SyncDateInputs();
-        }
-
-        private void SyncDateInputs()
-        {
-            string mode = _cboDateMode.SelectedItem?.ToString() ?? "Mọi thời gian";
-            _dateInputs.Controls.Clear();
-            if (mode == "Theo ngày") _dateInputs.Controls.Add(_dtFilterDate);
-            else if (mode == "Theo năm") _dateInputs.Controls.Add(_nudYear);
-            else if (mode == "Khoảng thời gian")
-            {
-                _dateInputs.Controls.Add(_dtFrom);
-                _dateInputs.Controls.Add(new Label { Text = "→", AutoSize = true, ForeColor = UiPaint.TextMuted, Margin = new Padding(4, 7, 4, 0) });
-                _dateInputs.Controls.Add(_dtTo);
-            }
         }
 
         private Guid? SelectedTournamentId() => (_cboTournament.SelectedItem as TournamentItem)?.Id;
@@ -525,7 +380,7 @@ namespace PoolTournament.Forms
                     row.Cells[c++].Value = ReferenceEquals(grid, _gridRecent)
                         ? (r.Match.Status == MatchStatus.Ongoing ? "Đang diễn ra" : "Vừa diễn ra")
                         : "Sắp diễn ra";
-                row.Cells[c++].Value = r.Match.ScheduledTime?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "(Chưa xếp)";
+                row.Cells[c++].Value = r.StartLocal?.ToString("dd/MM/yyyy HH:mm") ?? "(Chưa xếp)";
                 row.Cells[c++].Value = r.TableName;
                 row.Cells[c++].Value = r.RoundDisplay;
                 row.Cells[c++].Value = r.Match.MatchNumber;
@@ -536,14 +391,17 @@ namespace PoolTournament.Forms
             }
         }
 
+        /// <summary>Giải dùng để xem/cấu hình lịch: ưu tiên giải đang chọn, nếu không có thì lấy giải của trận đang chọn.</summary>
+        private Guid? ConfigTournamentId() => SelectedTournamentId() ?? SelectedRow()?.Match.TournamentId;
+
         private async Task ApplyTournamentConfigAsync()
         {
-            var tourId = SelectedTournamentId();
+            var tourId = ConfigTournamentId();
             _tourTitle = (_cboTournament.SelectedItem as TournamentItem)?.Title ?? "(Tất cả giải đấu)";
             if (!tourId.HasValue)
             {
                 _config = null;
-                _configSummary = " | Chọn 1 giải để xem/cấu hình giờ thi đấu.";
+                _configSummary = " | Chọn 1 giải hoặc 1 trận để xem/cấu hình giờ thi đấu.";
                 _nudMinutes.Value = TournamentService.DefaultMatchMinutes;
                 _btnConfig.Enabled = false;
                 return;
@@ -568,7 +426,7 @@ namespace PoolTournament.Forms
         private async Task OpenConfigAsync()
         {
             if (!AuthSession.EnsurePermission(AuthSession.CanManageSchedule, "chỉnh sửa lịch thi đấu", this)) return;
-            var tourId = SelectedTournamentId();
+            var tourId = ConfigTournamentId();
             if (!tourId.HasValue)
             {
                 MessageBox.Show(this, "Hãy chọn 1 giải đấu cụ thể để cấu hình lịch.", "Cấu hình lịch");
@@ -601,45 +459,175 @@ namespace PoolTournament.Forms
 
         private void SyncSelectionToEditor()
         {
-            var row = SelectedRow();
-            if (row == null)
+            _suppressEditorEvents = true;
+            _timeChoiceTimer.Stop();
+            _suggestedStart = null;
+            try
             {
-                _selectedMatchId = null;
-                _dtDate.Enabled = false;
-                _nudMinutes.Enabled = false;
-                _cboTable.Enabled = false;
-                _btnSave.Enabled = false;
-                _btnClear.Enabled = false;
-                _btnScore.Enabled = false;
+                var row = SelectedRow();
+                if (row == null)
+                {
+                    _selectedMatchId = null;
+                    _dtDate.Enabled = false;
+                    _nudMinutes.Enabled = false;
+                    _cboTable.Enabled = false;
+                    _btnSave.Enabled = false;
+                    _btnClear.Enabled = false;
+                    _btnScore.Enabled = false;
+                    _btnConfig.Enabled = AuthSession.CanManageSchedule && SelectedTournamentId().HasValue;
+                    return;
+                }
+
+                _selectedMatchId = row.Match.Id;
+                bool editable = AuthSession.CanManageSchedule
+                    && row.Match.Status != MatchStatus.Ongoing
+                    && row.Match.Status != MatchStatus.Completed;
+                _dtDate.Enabled = editable;
+                _nudMinutes.Enabled = editable;
+                _cboTable.Enabled = editable;
+                _btnSave.Enabled = editable;
+                _btnClear.Enabled = editable;
+                _btnConfig.Enabled = AuthSession.CanManageSchedule;
+                _btnScore.Enabled = AuthSession.CanUpdateMatchScore
+                    && row.Match.Player1Id.HasValue
+                    && row.Match.Player2Id.HasValue
+                    && !TournamentService.IsBye(row.Match);
+
+                if (row.Match.ScheduledTime.HasValue)
+                    _dtDate.Value = TournamentService.FromDbLocal(row.Match.ScheduledTime.Value);
+                _lastAcceptedStart = _dtDate.Value;
+                _nudMinutes.Value = Math.Clamp(row.Match.EstimatedMinutes > 0 ? row.Match.EstimatedMinutes : TournamentService.DefaultMatchMinutes, 15, 300);
+
+                var tableId = row.Match.TableId;
+                bool found = false;
+                for (int i = 0; i < _cboTable.Items.Count; i++)
+                {
+                    if (((TableItem)_cboTable.Items[i]!).Id == tableId) { _cboTable.SelectedIndex = i; found = true; break; }
+                }
+                if (!found) _cboTable.SelectedIndex = 0;
+            }
+            finally { _suppressEditorEvents = false; }
+        }
+
+        private static bool IsWarning(string code) => code.EndsWith("_WARN", StringComparison.Ordinal);
+
+        /// <summary>Chọn bàn trước: đề xuất giờ gần nhất khả thi so với hiện tại.</summary>
+        private async Task OnTableChosenAsync()
+        {
+            var row = SelectedRow();
+            var tableId = SelectedTableId();
+            if (row == null || !tableId.HasValue || !AuthSession.CanManageSchedule) return;
+            if (row.Match.Status == MatchStatus.Completed || row.Match.Status == MatchStatus.Ongoing) return;
+
+            try
+            {
+                _timeChoiceTimer.Stop();
+                var suggested = await TournamentService.SuggestSlotForTableAsync(row.Match.Id, tableId.Value, DateTime.Now);
+                if (suggested == null)
+                {
+                    _suggestedStart = null;
+                    string tableName = _tables.FirstOrDefault(t => t.Id == tableId)?.Name ?? "Bàn";
+                    MessageBox.Show(this,
+                        $"Không tìm được giờ hợp lý cho '{tableName}' trong ngày/khung giờ của giải " +
+                        "(cần cách trận trước trên bàn ≥ 7 phút, nghỉ cơ thủ ≥ 45 phút, không trùng lịch kể cả liên giải).\n" +
+                        "Hãy thử bàn khác hoặc chọn thời gian trước.",
+                        "Đề xuất giờ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                _suppressEditorEvents = true;
+                _dtDate.Value = suggested.StartLocal;
+                _nudMinutes.Value = Math.Clamp(suggested.DurationMinutes, (int)_nudMinutes.Minimum, (int)_nudMinutes.Maximum);
+                _lastAcceptedStart = suggested.StartLocal;
+                _suggestedStart = suggested.StartLocal;
+                _lblStatus.Text = suggested.Reason;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Đề xuất giờ", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { _suppressEditorEvents = false; }
+        }
+
+        /// <summary>Chọn thời gian trước: chặn vi phạm cứng, cảnh báo nghỉ/liên tiếp, liệt kê bàn khả thi.</summary>
+        private async Task OnTimeChosenAsync()
+        {
+            var row = SelectedRow();
+            if (row == null || !AuthSession.CanManageSchedule) return;
+            if (row.Match.Status == MatchStatus.Completed || row.Match.Status == MatchStatus.Ongoing) return;
+
+            var input = new ScheduleSlotInput(_dtDate.Value, (int)_nudMinutes.Value, SelectedTableId());
+            List<ScheduleConflict> conflicts;
+            try { conflicts = await TournamentService.ValidateScheduleAsync(row.Match.Id, input); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Kiểm tra lịch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                RevertTime();
                 return;
             }
 
-            _selectedMatchId = row.Match.Id;
-            bool editable = AuthSession.CanManageSchedule
-                && row.Match.Status != MatchStatus.Ongoing
-                && row.Match.Status != MatchStatus.Completed;
-            _dtDate.Enabled = editable;
-            _nudMinutes.Enabled = editable;
-            _cboTable.Enabled = editable;
-            _btnSave.Enabled = editable;
-            _btnClear.Enabled = editable;
-            _btnScore.Enabled = AuthSession.CanUpdateMatchScore
-                && row.Match.Player1Id.HasValue
-                && row.Match.Player2Id.HasValue
-                && !TournamentService.IsBye(row.Match);
-
-            if (row.Match.ScheduledTime.HasValue)
-                _dtDate.Value = row.Match.ScheduledTime.Value.ToLocalTime();
-            _nudMinutes.Value = Math.Clamp(row.Match.EstimatedMinutes > 0 ? row.Match.EstimatedMinutes : TournamentService.DefaultMatchMinutes, 15, 300);
-
-            var tableId = row.Match.TableId;
-            for (int i = 0; i < _cboTable.Items.Count; i++)
+            var hard = conflicts.Where(c => !IsWarning(c.Code)).ToList();
+            if (hard.Count > 0)
             {
-                if (((TableItem)_cboTable.Items[i]!).Id == tableId) { _cboTable.SelectedIndex = i; break; }
+                MessageBox.Show(this,
+                    "Không thể chọn thời gian này:\n" + string.Join("\n", hard.Select(c => "- " + c.Message)) +
+                    "\n\nVui lòng chọn thời gian khác (trong khung giờ & ngày giải, không trùng lịch cơ thủ/bàn).",
+                    "Thời gian không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                RevertTime();
+                return;
             }
+
+            bool modifiedSuggestion = _suggestedStart.HasValue && _dtDate.Value != _suggestedStart.Value;
+            var restWarns = conflicts.Where(c => c.Code == "REST_WARN" || c.Code == "TABLE_REST_WARN").ToList();
+            if (restWarns.Count > 0)
+            {
+                string head = modifiedSuggestion
+                    ? "Bạn đã sửa lịch đề xuất. Lịch này xếp 2 trận liên tiếp / không có đủ thời gian nghỉ (xét liên giải):\n"
+                    : "Cảnh báo khoảng cách giữa các trận (xét liên giải):\n";
+                var dr = MessageBox.Show(this,
+                    head + string.Join("\n", restWarns.Select(c => "- " + c.Message)) +
+                    "\n\nNên sắp xếp lại. Vẫn dùng thời gian này để chọn bàn?",
+                    "Cân nhắc sắp xếp lại", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (dr != DialogResult.Yes) { RevertTime(); return; }
+            }
+
+            try
+            {
+                var avail = await TournamentService.FindFeasibleTablesAsync(row.Match.Id, _dtDate.Value, (int)_nudMinutes.Value);
+                var feasible = avail.Where(x => x.Feasible).ToList();
+                if (feasible.Count == 0)
+                {
+                    string reason = avail.Count > 0 ? avail[0].Reason : "Không có bàn đang hoạt động";
+                    MessageBox.Show(this, $"Không có bàn khả thi lúc {_dtDate.Value:dd/MM/yyyy HH:mm}: {reason}.\nVui lòng chọn thời gian khác.",
+                        "Bàn khả thi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    RevertTime();
+                    return;
+                }
+                using var dlg = new TableChoiceDialog(feasible, _dtDate.Value, avail.Where(x => !x.Feasible).ToList());
+                if (dlg.ShowDialog(this) != DialogResult.OK) { RevertTime(); return; }
+
+                _suppressEditorEvents = true;
+                for (int i = 0; i < _cboTable.Items.Count; i++)
+                {
+                    if (((TableItem)_cboTable.Items[i]!).Id == dlg.ChosenTableId) { _cboTable.SelectedIndex = i; break; }
+                }
+                _lastAcceptedStart = _dtDate.Value;
+                _lblStatus.Text = $"Đã chọn {_dtDate.Value:dd/MM/yyyy HH:mm} · bàn '{dlg.ChosenTableName}' ({feasible.Count} bàn khả thi).";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Bàn khả thi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                RevertTime();
+            }
+            finally { _suppressEditorEvents = false; }
         }
 
-        private static bool IsWarning(string code) => code == "ORDER_WARN" || code == "WINDOW_WARN";
+        private void RevertTime()
+        {
+            _suppressEditorEvents = true;
+            _timeChoiceTimer.Stop();
+            _dtDate.Value = _lastAcceptedStart;
+            _suppressEditorEvents = false;
+        }
 
         private async Task SaveAsync()
         {
@@ -648,6 +636,7 @@ namespace PoolTournament.Forms
             if (row == null) { MessageBox.Show(this, "Chọn một trận để xếp lịch."); return; }
             try
             {
+                _timeChoiceTimer.Stop();
                 _btnSave.Enabled = false;
                 _btnClear.Enabled = false;
                 var input = new ScheduleSlotInput(_dtDate.Value, (int)_nudMinutes.Value, SelectedTableId());
@@ -657,13 +646,20 @@ namespace PoolTournament.Forms
                 if (hard.Count > 0)
                 {
                     MessageBox.Show(this, "Không thể xếp lịch:\n" + string.Join("\n", hard.Select(c => "- " + c.Message)),
-                        "Trùng lịch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        "Trùng lịch / ngoài khung giờ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 if (warns.Count > 0)
                 {
+                    bool restIssue = warns.Any(c => c.Code == "REST_WARN" || c.Code == "TABLE_REST_WARN");
+                    bool editedSuggestion = _suggestedStart.HasValue && _dtDate.Value != _suggestedStart.Value;
+                    string head = restIssue && editedSuggestion
+                        ? "Bạn đã sửa lịch đề xuất và xếp 2 trận liên tiếp / không đủ thời gian nghỉ (xét liên giải):\n"
+                        : restIssue
+                            ? "Có trận xếp liên tiếp / không đủ thời gian nghỉ (xét liên giải), nên cân nhắc sắp xếp lại:\n"
+                            : "Có cảnh báo về lịch thi đấu:\n";
                     var dr = MessageBox.Show(this,
-                        "Có cảnh báo về lịch thi đấu:\n" + string.Join("\n", warns.Select(c => "- " + c.Message)) + "\n\nVẫn lưu lịch?",
+                        head + string.Join("\n", warns.Select(c => "- " + c.Message)) + "\n\nVẫn lưu lịch?",
                         "Cảnh báo", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                     if (dr != DialogResult.Yes) return;
                 }
@@ -671,6 +667,7 @@ namespace PoolTournament.Forms
                 await TournamentService.ScheduleMatchAsync(row.Match.Id, _dtDate.Value, (int)_nudMinutes.Value, SelectedTableId());
                 await LoadRowsAsync();
                 Reselect(row.Match.Id);
+                _suggestedStart = null;
                 _lblStatus.Text = "Đã lưu lịch trận đấu.";
             }
             catch (Exception ex)
@@ -703,15 +700,11 @@ namespace PoolTournament.Forms
         {
             if (!AuthSession.EnsurePermission(AuthSession.CanUpdateMatchScore, "nhập tỉ số trận đấu", this)) return;
             var row = SelectedRow();
-            try
-            {
-                if (row == null)
+            if (row == null)
             {
                 MessageBox.Show(this, "Vui lòng chọn một trận đấu trước.", "Nhập tỉ số");
                 return;
             }
-            }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Nhập tỉ số", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             if (SupabaseClient.Instance == null) await SupabaseClient.InitializeAsync();
             var tour = await TournamentService.GetTournamentAsync(row.Match.TournamentId);
             if (tour == null || tour.Status != TournamentStatus.Ongoing)
@@ -727,16 +720,30 @@ namespace PoolTournament.Forms
 
             using var dlg = new Form
             {
-                Text = $"{row.RoundDisplay} · Trận #{row.Match.MatchNumber}",
+                Text = $"Nhập tỉ số · {row.RoundDisplay} · Trận #{row.Match.MatchNumber}",
                 StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(860, 200),
+                ClientSize = new Size(860, 268),
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
                 MinimizeBox = false,
-                BackColor = UiTheme.DarkBg,
-                ForeColor = Color.White,
-                Font = Font
+                BackColor = BgMain,
+                ForeColor = TextMain,
+                Font = new Font("Segoe UI", 9.5F)
             };
+
+            // Header đồng nhất ScheduleForm (Midnight Navy + Gold)
+            var header = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = BgHeader, Padding = new Padding(20, 8, 20, 0) };
+            header.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = "NHẬP TỈ SỐ TRẬN ĐẤU",
+                AutoSize = false,
+                Font = new Font("Segoe UI", 13.5F, FontStyle.Bold),
+                ForeColor = AccentGold,
+                UseMnemonic = false
+            });
+            header.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Color.FromArgb(196, 154, 48) });
+            dlg.Controls.Add(header);
 
             async Task RunDlg(Func<Task> action)
             {
@@ -748,9 +755,11 @@ namespace PoolTournament.Forms
 
             var board = new MatchBoard(
                 (matchId, tableId) => RunDlg(() => TournamentService.AssignTableAsync(matchId, tableId)),
-                (matchId, s1, s2) => RunDlg(() => TournamentService.UpdateMatchResultAsync(matchId, s1, s2)));
+                (matchId, s1, s2) => RunDlg(() => TournamentService.UpdateMatchResultAsync(matchId, s1, s2)),
+                midnightTheme: true);
             board.Dock = DockStyle.Fill;
             dlg.Controls.Add(board);
+            board.BringToFront();
             board.SetData(new List<MatchModel> { row.Match }, players, new Dictionary<Guid, string>(), tables, true, row.RaceTo);
 
             if (dlg.ShowDialog(this) == DialogResult.OK)
@@ -769,7 +778,7 @@ namespace PoolTournament.Forms
             {
                 var tour = await SupabaseClient.Instance!.From<TournamentModel>().Where(x => x.Id == tourId.Value).Single()
                     ?? throw new InvalidOperationException("Không tìm thấy giải đấu.");
-                DateTime tourEndDate = tour.EndDate.ToLocalTime();
+                DateTime tourEndDate = TournamentService.FromDbLocal(tour.EndDate);
                 var cfg = await TournamentService.GetScheduleConfigAsync(tourId.Value);
                 var confirm = MessageBox.Show(this,
                     "Tự động xếp lịch cho các trận CHƯA có lịch và ĐỦ 2 cơ thủ của giải này?\n\n" +
@@ -882,7 +891,7 @@ namespace PoolTournament.Forms
             BackColor = UiPaint.Bg;
             ForeColor = UiPaint.TextMain;
             Font = new Font("Segoe UI", 9.5f);
-            ClientSize = new Size(480, 410);
+            ClientSize = new Size(500, 420);
 
             for (int h = 0; h < 24; h++)
             {
@@ -903,23 +912,37 @@ namespace PoolTournament.Forms
             _nudBreak.Value = Math.Clamp(tour.BreakMinutes, 0, 120);
             _nudRest.Value = Math.Clamp(tour.MinRestMinutes, 0, 240);
             _dtStart.Checked = tour.ScheduleStartDate.HasValue;
-            _dtStart.Value = (tour.ScheduleStartDate?.ToLocalTime() ?? tour.StartDate.ToLocalTime()).Date;
+            _dtStart.Value = (tour.ScheduleStartDate.HasValue
+                ? TournamentService.FromDbLocal(tour.ScheduleStartDate.Value)
+                : TournamentService.FromDbLocal(tour.StartDate)).Date;
 
             StyleInput(_cboOpen); StyleInput(_cboClose);
             StyleInput(_nudDuration); StyleInput(_nudBreak); StyleInput(_nudRest);
 
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(18) };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
 
-            root.Controls.Add(new Label
+            // Tiêu đề cố định chiều cao: tên giải dài/chỉ 1 dòng với "..." không đẩy khuất các ô time
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+            header.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            header.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            header.Controls.Add(new Label
             {
-                Text = $"CẤU HÌNH LỊCH: {tour.Title}",
-                AutoSize = true,
+                Text = "CẤU HÌNH LỊCH THI ĐẤU",
+                AutoSize = false, Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 11f, FontStyle.Bold),
                 ForeColor = UiPaint.TextMain
             }, 0, 0);
+            header.Controls.Add(new Label
+            {
+                Text = tour.Title ?? "(Giải đấu)",
+                AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true,
+                Font = new Font("Segoe UI", 9f),
+                ForeColor = UiPaint.TextMuted
+            }, 0, 1);
+            root.Controls.Add(header, 0, 0);
 
             var form = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = new Padding(0, 6, 0, 0) };
             form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -983,7 +1006,11 @@ namespace PoolTournament.Forms
 
         private static void AddRow(TableLayoutPanel panel, int row, string label, Control input)
         {
-            panel.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = UiPaint.TextMuted, Anchor = AnchorStyles.Left }, 0, row);
+            panel.Controls.Add(new Label
+            {
+                Text = label, AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true,
+                ForeColor = UiPaint.TextMuted, TextAlign = ContentAlignment.MiddleLeft
+            }, 0, row);
             input.Anchor = AnchorStyles.Right;
             panel.Controls.Add(input, 1, row);
         }
@@ -992,6 +1019,87 @@ namespace PoolTournament.Forms
         {
             if (c is ComboBox cb) { cb.BackColor = UiTheme.InputBg; cb.ForeColor = Color.White; cb.FlatStyle = FlatStyle.Flat; }
             else if (c is NumericUpDown nud) { nud.BackColor = UiTheme.InputBg; nud.ForeColor = Color.White; }
+        }
+    }
+
+    internal sealed class TableChoiceDialog : Form
+    {
+        public Guid ChosenTableId { get; private set; }
+        public string ChosenTableName { get; private set; } = "";
+        private readonly List<TableAvailability> _items;
+
+        public TableChoiceDialog(
+            IReadOnlyList<TableAvailability> feasible,
+            DateTime startLocal,
+            IReadOnlyList<TableAvailability> blocked)
+        {
+            _items = feasible.ToList();
+            Text = "Chọn bàn khả thi";
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            BackColor = UiPaint.Bg;
+            ForeColor = UiPaint.TextMain;
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(460, 320);
+
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(14) };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+
+            root.Controls.Add(new Label
+            {
+                Text = $"Bàn khả thi tại {startLocal:dd/MM/yyyy HH:mm} ({_items.Count} bàn):",
+                AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = UiPaint.TextMain
+            }, 0, 0);
+
+            var list = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.InputBg,
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                IntegralHeight = false
+            };
+            foreach (var t in _items) list.Items.Add($"{t.TableName}  —  {t.Reason}");
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+            root.Controls.Add(list, 0, 1);
+
+            root.Controls.Add(new Label
+            {
+                Text = blocked.Count > 0
+                    ? "Bàn không khả thi: " + string.Join("; ", blocked.Take(6).Select(b => $"{b.TableName} ({b.Reason})"))
+                    : "",
+                AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true,
+                ForeColor = UiPaint.TextMuted
+            }, 0, 2);
+
+            var buttons = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right, AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight, WrapContents = false
+            };
+            var btnOk = UiTheme.MakeButton("Chọn bàn", 105, 32, UiPaint.Accent, Color.White);
+            var btnCancel = UiTheme.MakeButton("Hủy", 75, 32, UiTheme.InputBg, Color.White);
+            buttons.Controls.AddRange(new Control[] { btnOk, btnCancel });
+            root.Controls.Add(buttons, 0, 3);
+            Controls.Add(root);
+
+            btnOk.Click += (_, _) =>
+            {
+                if (list.SelectedIndex < 0 || list.SelectedIndex >= _items.Count) return;
+                var chosen = _items[list.SelectedIndex];
+                ChosenTableId = chosen.TableId;
+                ChosenTableName = chosen.TableName;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+            btnCancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+            list.DoubleClick += (_, _) => btnOk.PerformClick();
         }
     }
 }

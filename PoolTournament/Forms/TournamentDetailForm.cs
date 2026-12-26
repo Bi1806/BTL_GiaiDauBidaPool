@@ -137,6 +137,11 @@ namespace PoolTournament
 
         private static readonly Font BoldFont = new("Segoe UI", 10f, FontStyle.Bold);
 
+        // Khi mở từ trang Lịch thi đấu: dùng tông Midnight Navy & font Segoe UI giống ScheduleForm
+        private readonly bool _midnight;
+        private readonly Color _cBg, _cPanel, _cInput, _cGold, _cMuted, _cText, _cOk, _cWarn, _cGrid, _cAlt, _cSel;
+        private readonly Font _titleFont, _labelFont, _inputFont;
+
         private readonly DataGridView _grid = new();
         private readonly Label _lblMatch;
         private readonly ComboBox _cboTable;
@@ -156,17 +161,53 @@ namespace PoolTournament
         private bool _canEdit;
         private bool _binding;
 
-        public MatchBoard(Func<Guid, Guid, Task> onAssign, Func<Guid, int, int, Task> onResult)
+        public MatchBoard(Func<Guid, Guid, Task> onAssign, Func<Guid, int, int, Task> onResult, bool midnightTheme = false)
         {
             _onAssign = onAssign;
             _onResult = onResult;
+            _midnight = midnightTheme;
+
+            _cBg = midnightTheme ? Color.FromArgb(6, 13, 36) : UiTheme.DarkBg;
+            _cPanel = midnightTheme ? Color.FromArgb(11, 26, 64) : UiTheme.PanelBg;
+            _cInput = midnightTheme ? Color.FromArgb(13, 27, 62) : UiTheme.InputBg;
+            _cGold = midnightTheme ? Color.FromArgb(244, 196, 72) : UiTheme.Gold;
+            _cMuted = midnightTheme ? Color.FromArgb(138, 160, 204) : UiTheme.Muted;
+            _cText = midnightTheme ? Color.FromArgb(240, 246, 255) : Color.White;
+            _cOk = midnightTheme ? Color.FromArgb(74, 222, 128) : UiTheme.Ok;
+            _cWarn = midnightTheme ? Color.FromArgb(251, 191, 36) : UiTheme.Warn;
+            _cGrid = midnightTheme ? Color.FromArgb(22, 46, 100) : Color.FromArgb(50, 50, 50);
+            _cAlt = midnightTheme ? Color.FromArgb(14, 31, 74) : Color.FromArgb(26, 26, 26);
+            _cSel = midnightTheme ? Color.FromArgb(37, 99, 235) : Color.FromArgb(70, 55, 0);
+            _titleFont = new Font("Segoe UI", midnightTheme ? 10f : 11f, FontStyle.Bold);
+            _labelFont = new Font("Segoe UI", midnightTheme ? 9.5f : 10f);
+            _inputFont = new Font("Segoe UI", midnightTheme ? 9.5f : 10f);
 
             Dock = DockStyle.Fill;
-            BackColor = UiTheme.DarkBg;
+            BackColor = _cBg;
 
             // ---------- lưới ----------
             _grid.Dock = DockStyle.Fill;
             UiTheme.StyleGrid(_grid);
+            if (midnightTheme)
+            {
+                _grid.BackgroundColor = _cPanel;
+                _grid.GridColor = _cGrid;
+                _grid.ColumnHeadersHeight = 34;
+                _grid.RowTemplate.Height = 32;
+                _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(16, 36, 86);
+                _grid.ColumnHeadersDefaultCellStyle.ForeColor = _cGold;
+                _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(16, 36, 86);
+                _grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = _cGold;
+                _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold);
+                _grid.DefaultCellStyle.BackColor = _cPanel;
+                _grid.DefaultCellStyle.ForeColor = _cText;
+                _grid.DefaultCellStyle.SelectionBackColor = _cSel;
+                _grid.DefaultCellStyle.SelectionForeColor = Color.White;
+                _grid.DefaultCellStyle.Font = new Font("Segoe UI", 9.5f);
+                _grid.AlternatingRowsDefaultCellStyle.BackColor = _cAlt;
+                _grid.AlternatingRowsDefaultCellStyle.SelectionBackColor = _cSel;
+                _grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = Color.White;
+            }
             _grid.Columns.Add(UiTheme.Col("No", "#", 6, true));
             _grid.Columns.Add(UiTheme.Col("Round", "Vòng", 16));
             _grid.Columns.Add(UiTheme.Col("P1", "Cơ thủ 1", 24));
@@ -181,11 +222,12 @@ namespace PoolTournament
             {
                 Dock = DockStyle.Bottom,
                 Height = 96,
-                BackColor = UiTheme.PanelBg,
+                BackColor = _cPanel,
                 Padding = new Padding(14, 10, 14, 8)
             };
 
-            _lblMatch = UiTheme.MakeLabel("Chọn một trận để thao tác", 11f, true, UiTheme.Gold);
+            _lblMatch = UiTheme.MakeLabel("Chọn một trận để thao tác", midnightTheme ? 9.5f : 11f, true, _cGold);
+            _lblMatch.Font = _titleFont;
             _lblMatch.Location = new Point(14, 10);
 
             var row = new FlowLayoutPanel
@@ -196,7 +238,8 @@ namespace PoolTournament
                 FlowDirection = FlowDirection.LeftToRight
             };
 
-            var lblTable = UiTheme.MakeLabel("Bàn:", 10f, false, UiTheme.Muted);
+            var lblTable = UiTheme.MakeLabel("Bàn:", midnightTheme ? 9.5f : 10f, false, _cMuted);
+            lblTable.Font = _labelFont;
             lblTable.Margin = new Padding(0, 7, 6, 0);
 
             _cboTable = new ComboBox
@@ -204,27 +247,53 @@ namespace PoolTournament
                 Width = 190,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = UiTheme.InputBg,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10f),
+                BackColor = _cInput,
+                ForeColor = _cText,
+                Font = _inputFont,
                 Margin = new Padding(0, 3, 10, 0)
             };
             _cboTable.SelectedIndexChanged += (s, e) => UpdateAssignEnabled();
 
-            _btnAssign = UiTheme.MakeButton("GÁN BÀN", 100, 32, UiTheme.InputBg, UiTheme.Gold);
+            Color assignBg = midnightTheme ? Color.FromArgb(37, 99, 235) : UiTheme.InputBg;
+            Color assignFg = midnightTheme ? Color.White : UiTheme.Gold;
+            Color saveBg = midnightTheme ? Color.FromArgb(22, 105, 52) : UiTheme.Gold;
+            Color saveFg = midnightTheme ? Color.White : Color.Black;
+
+            _btnAssign = UiTheme.MakeButton("GÁN BÀN", 100, 32, assignBg, assignFg);
             _btnAssign.Margin = new Padding(0, 0, 30, 0);
             _btnAssign.Click += async (s, e) => await AssignAsync();
 
-            var lblScore = UiTheme.MakeLabel("Tỉ số:", 10f, false, UiTheme.Muted);
+            var lblScore = UiTheme.MakeLabel("Tỉ số:", midnightTheme ? 9.5f : 10f, false, _cMuted);
+            lblScore.Font = _labelFont;
             lblScore.Margin = new Padding(0, 7, 6, 0);
 
-            _nud1 = UiTheme.MakeNumber(0, 10, 0, 60);
-            var dash = UiTheme.MakeLabel("-", 12f, true);
+            _nud1 = UiTheme.MakeNumber(0, _race, 0, 60);
+            _nud1.BackColor = _cInput;
+            _nud1.ForeColor = _cText;
+            _nud1.Font = _inputFont;
+            var dash = UiTheme.MakeLabel("-", 12f, true, _cText);
             dash.Margin = new Padding(0, 5, 10, 0);
-            _nud2 = UiTheme.MakeNumber(0, 10, 0, 60);
+            _nud2 = UiTheme.MakeNumber(0, _race, 0, 60);
+            _nud2.BackColor = _cInput;
+            _nud2.ForeColor = _cText;
+            _nud2.Font = _inputFont;
 
-            _btnSave = UiTheme.MakeButton("LƯU KẾT QUẢ", 140, 32, UiTheme.Gold, Color.Black);
+            _btnSave = UiTheme.MakeButton("LƯU KẾT QUẢ", 140, 32, saveBg, saveFg);
             _btnSave.Click += async (s, e) => await SaveAsync();
+
+            if (midnightTheme)
+            {
+                foreach (var (b, bg, fg) in new[] { (_btnAssign, assignBg, assignFg), (_btnSave, saveBg, saveFg) })
+                {
+                    b.Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold);
+                    b.EnabledChanged += (_, _) =>
+                    {
+                        b.BackColor = b.Enabled ? bg : Color.FromArgb(26, 42, 78);
+                        b.ForeColor = b.Enabled ? fg : _cMuted;
+                    };
+                }
+                bar.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Color.FromArgb(30, 62, 128) });
+            }
 
             row.Controls.AddRange(new Control[]
             {
@@ -301,15 +370,15 @@ namespace PoolTournament
                 if (m.Status == MatchStatus.Completed && m.WinnerId.HasValue)
                 {
                     var winnerCell = m.WinnerId == m.Player1Id ? r.Cells["P1"] : r.Cells["P2"];
-                    winnerCell.Style.ForeColor = UiTheme.Gold;
+                    winnerCell.Style.ForeColor = _cGold;
                     winnerCell.Style.Font = BoldFont;
                 }
 
                 r.Cells["Status"].Style.ForeColor = m.Status switch
                 {
-                    MatchStatus.Ongoing => UiTheme.Warn,
-                    MatchStatus.Completed => UiTheme.Ok,
-                    _ => UiTheme.Muted
+                    MatchStatus.Ongoing => _cWarn,
+                    MatchStatus.Completed => _cOk,
+                    _ => _cMuted
                 };
             }
 
