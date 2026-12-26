@@ -135,6 +135,30 @@ namespace PoolTournament.Services
                 string.Equals(u.Username?.Trim(), cleanEmail, StringComparison.OrdinalIgnoreCase));
         }
 
+        // Tìm tài khoản theo Username hoặc Email (dùng cho kiểm tra đăng nhập sai)
+        public static async Task<User?> FindByIdentifierAsync(string identifier)
+        {
+            string id = (identifier ?? string.Empty).Trim();
+            if (id.Length == 0) return null;
+
+            var users = await GetAllUsersAsync();
+            return users.FirstOrDefault(u =>
+                string.Equals(u.Username?.Trim(), id, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(u.Email) &&
+                 string.Equals(u.Email.Trim(), id, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        // Khóa tạm tài khoản khi nhập sai mật khẩu quá nhiều lần
+        public static async Task LockUserTemporaryAsync(string userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId)) return;
+            await SupabaseClient.InitializeAsync();
+            await Db.From<User>()
+                .Where(u => u.Id == userId)
+                .Set(u => u.Status, UserStatus.Locked)
+                .Update();
+        }
+
         // Đổi mật khẩu (hỗ trợ cả đổi lần đầu bắt buộc và tự đổi trong menu)
         public static async Task<AuthResult> ChangePasswordAsync(
             User user,

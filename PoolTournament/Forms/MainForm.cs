@@ -719,6 +719,8 @@ namespace PoolTournament
 
         private void btnStatistics_Click(object? sender, EventArgs e) => ShowFeaturePage<StatisticsForm>(btnStatistics);
 
+                public bool LoggedOut { get; private set; }
+
         private void btnLogout_Click(object sender, EventArgs e)
         {
             if (MessageBox.Show(this, "Bạn có chắc muốn đăng xuất?", "Đăng xuất",
@@ -726,7 +728,8 @@ namespace PoolTournament
                 return;
 
             AuthSession.Logout();
-            Close(); // LoginForm lắng nghe FormClosed để hiện lại
+            LoggedOut = true;
+            Close();
         }
 
         // =====================================================

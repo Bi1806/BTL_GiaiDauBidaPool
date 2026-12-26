@@ -1,6 +1,8 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using PoolTournament.Forms;
+using PoolTournament.Services;
 
 namespace PoolTournament.Models
 {
@@ -32,7 +34,37 @@ namespace PoolTournament.Models
                 );
             }
 
-            Application.Run(new LoginForm());
+            try
+            {
+                while (true)
+                {
+                    using (var login = new LoginForm())
+                    {
+                        var result = login.ShowDialog();
+                        if (result != DialogResult.OK || AuthSession.CurrentUser == null)
+                            break;
+
+                        bool logoutRequested = false;
+                        using (var main = new MainForm(AuthSession.CurrentUser))
+                        {
+                            Application.Run(main);
+                            logoutRequested = main.LoggedOut;
+                        }
+
+                        // Chỉ quay lại màn hình đăng nhập khi người dùng chủ động chọn "Đăng xuất"
+                        if (!logoutRequested)
+                            break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Lỗi khởi động ứng dụng:\n\n" + ex.ToString(),
+                    "Lỗi",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
         }
     }
 }

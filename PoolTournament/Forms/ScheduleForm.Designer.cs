@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -59,9 +59,12 @@ namespace PoolTournament.Forms
         // Cách vẽ bo góc giống hệt PlayerForm: Button Flat + Paint event + DoubleBuffered
         private sealed class RoundedButton : Button
         {
-            private readonly Color _normalBg;
+            private Color _normalBg;
             private readonly Color _hoverBg;
-            private readonly Color _borderColor;
+            private Color _borderColor;
+
+        public Color FillColor { get => _normalBg; set { _normalBg = value; Invalidate(); } }
+        public Color BorderColor { get => _borderColor; set { _borderColor = value; Invalidate(); } }
             private readonly float _radius;
             private bool _hover;
             private bool _pressed;
@@ -135,7 +138,7 @@ namespace PoolTournament.Forms
                 }
                 else if (_selected && IsPill)
                 {
-                    using var pen = new Pen(AccentGold, 1.4f);
+                    using var pen = new Pen(_borderColor != Color.Empty ? _borderColor : AccentGold, 1.4f);
                     g.DrawPath(pen, path);
                 }
                 else if (_borderColor != Color.Empty)
@@ -454,24 +457,29 @@ namespace PoolTournament.Forms
             // Mặc định xanh navi, hover xanh dương, khi nhấn/focus thêm viền sáng
             _btnReload = new RoundedButton(BtnSecondary, AccentBlue, Color.Empty) { Size = new Size(90, 34) };
 
-            // Banner: filters1 + dòng nút _btnScore / _btnConfig
+            // Banner: hàng trên gồm soạn lịch + 2 nút _btnScore / _btnConfig (cùng một hàng)
             pnlBanner = new RoundedCardPanel();
-            var bannerLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = BgCard, Margin = new Padding(0) };
-            bannerLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-            bannerLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            var bannerLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1, BackColor = BgCard, Margin = new Padding(0) };
+            bannerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var bannerTop = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = BgCard, Margin = new Padding(0) };
+            bannerTop.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bannerTop.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 242));
             filters1 = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0), BackColor = BgCard };
             bannerActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0), BackColor = BgCard };
+            bannerLayout.Controls.Add(bannerTop, 0, 0);
+            bannerTop.Controls.Add(filters1, 0, 0);
+            bannerTop.Controls.Add(bannerActions, 1, 0);
 
             // Hàng 1: soạn lịch cho trận đang chọn
             _cboTournament = new DarkComboBox { Width = 187 };
             _dtDate = new DarkDateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = FullDateTimeFormat, ShowUpDown = false, Width = 206 };
             _nudMinutes = new DarkNumericUpDown { Minimum = 15, Maximum = 300, Value = TournamentService.DefaultMatchMinutes, Width = 70 };
             _cboTable = new DarkComboBox { Width = 140 };
-            _btnAuto = new RoundedButton(AccentGold, Color.FromArgb(255, 209, 102), Color.Empty) { ForeColor = Color.FromArgb(28, 28, 28), Size = new Size(140, 34) };
-            _btnSave = new RoundedButton(Color.FromArgb(40, 120, 70), Color.FromArgb(52, 148, 88), Color.Empty) { Size = new Size(92, 34) };
-            _btnClear = new RoundedButton(AccentRed, AccentRedHover, Color.Empty) { Size = new Size(82, 34) };
-            _btnScore = new RoundedButton(AccentGreen, AccentGreenHover, Color.Empty) { Size = new Size(110, 32) };
-            _btnConfig = new RoundedButton(BtnSecondary, BtnSecondaryHover, BorderInput) { Size = new Size(120, 32) };
+            _btnAuto = new RoundedButton(AccentGold, Color.FromArgb(255, 209, 102), Color.Empty) { ForeColor = Color.FromArgb(28, 28, 28), Size = new Size(140, 34), AutoSize = false };
+            _btnSave = new RoundedButton(Color.FromArgb(40, 120, 70), Color.FromArgb(52, 148, 88), Color.Empty) { Size = new Size(92, 34), AutoSize = false };
+            _btnClear = new RoundedButton(AccentRed, AccentRedHover, Color.Empty) { Size = new Size(82, 34), AutoSize = false };
+            _btnScore = new RoundedButton(AccentGreen, AccentGreenHover, Color.Empty) { Size = new Size(110, 32), AutoSize = false };
+            _btnConfig = new RoundedButton(BtnSecondary, BtnSecondaryHover, BorderInput) { Size = new Size(120, 32), AutoSize = false };
             _btnExport = new RoundedButton(AccentBlue, AccentBlueHover, Color.Empty) { Size = new Size(105, 34) };
             _exportMenu = new ContextMenuStrip();
 
@@ -515,27 +523,33 @@ namespace PoolTournament.Forms
                 Margin = new Padding(0),
                 BackColor = BgMain
             };
+            _gridToday = new DataGridView { Dock = DockStyle.Fill };
             _gridAll = new DataGridView { Dock = DockStyle.Fill };
             _gridRecent = new DataGridView { Dock = DockStyle.Fill };
             _gridUpcoming = new DataGridView { Dock = DockStyle.Fill };
+            _lblTodayHint = new Label { AutoSize = true, ForeColor = Color.FromArgb(74, 222, 128), Padding = new Padding(4, 6, 0, 4), Font = new Font("Segoe UI", 9F, FontStyle.Bold) };
             _lblAllHint = new Label { AutoSize = true, ForeColor = TextMuted, Padding = new Padding(4, 6, 0, 4), Font = new Font("Segoe UI", 9F) };
             _lblRecentHint = new Label { AutoSize = true, ForeColor = TextMuted, Padding = new Padding(4, 6, 0, 4), Font = new Font("Segoe UI", 9F) };
             _lblUpcomingHint = new Label { AutoSize = true, ForeColor = TextMuted, Padding = new Padding(4, 6, 0, 4), Font = new Font("Segoe UI", 9F) };
             _lblStatus = new Label { AutoSize = true, ForeColor = TextMuted, Padding = new Padding(4, 4, 0, 0), Font = new Font("Segoe UI", 8.5F) };
             _timeChoiceTimer = new System.Windows.Forms.Timer { Interval = 450 };
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(14, 0, 14, 10), BackColor = BgMain, Margin = new Padding(0) };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 136));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(14, 0, 14, 10), BackColor = BgMain, Margin = new Padding(0) };
 
             // ---- pnlHeader ----
             pnlHeader.BackColor = BgHeader;
             pnlHeader.Dock = DockStyle.Fill;
             pnlHeader.Height = 66;
-            pnlHeader.Padding = new Padding(54, 10, 20, 0);
+            // Chừa chỗ bên trái cho biểu tượng lịch màu vàng (trước lblHeaderTitle / lblHeaderSub)
+            pnlHeader.Padding = new Padding(90, 10, 20, 0);
+            pnlHeader.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                const float iconSize = 26f;
+                // Dùng chung biểu tượng IconKind.Schedule của thanh header hệ thống, tô màu vàng AccentGold
+                UiPaint.DrawIcon(e.Graphics, IconKind.Schedule,
+                    new RectangleF(54f, (pnlHeader.Height - 1f - iconSize) / 2f, iconSize, iconSize), AccentGold);
+            };
             pnlHeaderAccent.BackColor = Color.FromArgb(196, 154, 48);
             pnlHeaderAccent.Dock = DockStyle.Bottom;
             pnlHeaderAccent.Height = 1;
@@ -567,14 +581,12 @@ namespace PoolTournament.Forms
             pnlHeader.Controls.Add(pnlHeaderActions);
             pnlHeader.Controls.Add(pnlHeaderAccent);
 
-            // ---- Banner (filters1 + _btnScore / _btnConfig) ----
+            // ---- Banner (hàng trên: soạn lịch + _btnScore / _btnConfig) ----
             StyleRoundedCard(pnlBanner, 12);
             pnlBanner.Dock = DockStyle.Fill;
             pnlBanner.Margin = new Padding(16, 10, 16, 0);
-            pnlBanner.Padding = new Padding(14, 8, 14, 6);
+            pnlBanner.Padding = new Padding(14, 8, 14, 8);
             pnlBanner.Controls.Add(bannerLayout);
-            bannerLayout.Controls.Add(filters1, 0, 0);
-            bannerLayout.Controls.Add(bannerActions, 0, 1);
 
             _cboTournament.Placeholder = "Chọn giải đấu...";
             _cboTable.Placeholder = "Chọn bàn...";
@@ -596,10 +608,10 @@ namespace PoolTournament.Forms
 
             _btnScore.Text = "Nhập tỉ số";
             _btnConfig.Text = "Cấu hình lịch";
-            _btnScore.Margin = new Padding(0, 2, 8, 0);
-            _btnConfig.Margin = new Padding(0, 2, 0, 0);
-            bannerActions.Padding = new Padding(0, 2, 0, 0);
-            // FlowDirection.RightToLeft: thêm Cấu hình trước -> hiển thị [Nhập tỉ số][Cấu hình lịch] sát lề phải
+            _btnScore.Margin = new Padding(0, 4, 8, 4);
+            _btnConfig.Margin = new Padding(0, 4, 0, 4);
+            bannerActions.Padding = new Padding(0, 11, 0, 0);
+            // FlowDirection.RightToLeft: thêm Cấu hình trước -> hiển thị [Nhập tỉ số][Cấu hình lịch] sát lề phải, cùng hàng trên
             bannerActions.Controls.Add(_btnConfig);
             bannerActions.Controls.Add(_btnScore);
             _btnScore.Enabled = false;
@@ -608,8 +620,8 @@ namespace PoolTournament.Forms
             // ---- Panel filters2 ----
             StyleRoundedCard(pnlFilter2, 12);
             pnlFilter2.Dock = DockStyle.Fill;
-            pnlFilter2.Margin = new Padding(16, 8, 16, 0);
-            pnlFilter2.Padding = new Padding(14, 8, 14, 8);
+            pnlFilter2.Margin = new Padding(16, 12, 16, 0);
+            pnlFilter2.Padding = new Padding(14, 6, 14, 6);
             pnlFilter2.Controls.Add(filters2);
 
             _txtSearch.PlaceholderText = "Tìm cơ thủ / giải...";
@@ -626,16 +638,18 @@ namespace PoolTournament.Forms
             pnlScheduleBody.Dock = DockStyle.Fill;
             pnlScheduleBody.Padding = new Padding(16, 8, 16, 4);
 
-            tabButtons.Controls.AddRange(new Control[] { _btnTabAll, _btnTabRecent, _btnTabUpcoming });
+            _btnTabToday = MakeTabBtn("Hôm nay");
+            tabButtons.Controls.AddRange(new Control[] { _btnTabToday, _btnTabAll, _btnTabRecent, _btnTabUpcoming });
             _btnExport.Text = "Xuất lịch ▾";
             exportWrap.Controls.Add(_btnExport);
             tabStrip.Controls.Add(tabButtons, 0, 0);
             tabStrip.Controls.Add(exportWrap, 1, 0);
 
+            var tabToday = MakeTab("Hôm nay", _lblTodayHint, _gridToday, showDuring: false, altRowStyle, headerStyle, cellStyle);
             var tabAll = MakeTab("Tất cả", _lblAllHint, _gridAll, showDuring: false, altRowStyle, headerStyle, cellStyle);
             var tabRecent = MakeTab("Vừa diễn ra", _lblRecentHint, _gridRecent, showDuring: true, altRowStyle, headerStyle, cellStyle);
             var tabUpcoming = MakeTab("Sắp diễn ra", _lblUpcomingHint, _gridUpcoming, showDuring: true, altRowStyle, headerStyle, cellStyle);
-            _tabs.TabPages.AddRange(new[] { tabAll, tabRecent, tabUpcoming });
+            _tabs.TabPages.AddRange(new[] { tabToday, tabAll, tabRecent, tabUpcoming });
             _tabs.BackColor = BgMain;
             _tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
             _tabs.DrawItem += (_, e) =>
@@ -648,11 +662,21 @@ namespace PoolTournament.Forms
             pnlScheduleBody.Controls.Add(tabStrip);
             pnlScheduleBody.Controls.Add(_tabs);
 
+            BuildStatsPanel();
+            root.RowCount = 6;
+            root.RowStyles.Clear();
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             root.Controls.Add(pnlHeader, 0, 0);
             root.Controls.Add(pnlBanner, 0, 1);
             root.Controls.Add(pnlFilter2, 0, 2);
-            root.Controls.Add(pnlScheduleBody, 0, 3);
-            root.Controls.Add(_lblStatus, 0, 4);
+            root.Controls.Add(_statsPanel, 0, 3);
+            root.Controls.Add(pnlScheduleBody, 0, 4);
+            root.Controls.Add(_lblStatus, 0, 5);
             Controls.Add(root);
 
             UpdateTabStrip();
@@ -661,9 +685,12 @@ namespace PoolTournament.Forms
 
         private void UpdateTabStrip()
         {
-            _btnTabAll.Selected = _tabs.SelectedIndex == 0;
-            _btnTabRecent.Selected = _tabs.SelectedIndex == 1;
-            _btnTabUpcoming.Selected = _tabs.SelectedIndex == 2;
+            _btnTabToday.Selected = _tabs.SelectedIndex == 0;
+            _btnTabAll.Selected = _tabs.SelectedIndex == 1;
+            _btnTabRecent.Selected = _tabs.SelectedIndex == 2;
+            _btnTabUpcoming.Selected = _tabs.SelectedIndex == 3;
+            if (_btnTabToday.Selected) { _btnTabToday.FillColor = Color.FromArgb(22, 101, 52); _btnTabToday.BorderColor = Color.FromArgb(74, 222, 128); _btnTabToday.ForeColor = Color.White; }
+            else { _btnTabToday.FillColor = Color.FromArgb(18, 45, 82); _btnTabToday.BorderColor = Color.FromArgb(45, 85, 160); _btnTabToday.ForeColor = Color.FromArgb(186, 204, 230); }
         }
 
         private void SelectTab(int index)
@@ -700,6 +727,15 @@ namespace PoolTournament.Forms
             _cboTournament.Width = Math.Clamp(_gridAll.Columns["tour"]?.Width ?? 187, 120, 240);
             boxSearch.Width = Math.Clamp(_gridAll.Columns["p1"]?.Width ?? 190, 150, 230);
         }
+
+        private static RoundedButton MakeTabBtn(string text) => new RoundedButton(AccentBlue, AccentBlueHover, Color.Empty)
+        {
+            Text = text,
+            Size = new Size(104, 34),
+            AutoSize = false,
+            IsPill = true,
+            SelectedBg = AccentGreenHover
+        };
 
         private static TabPage MakeTab(string name, Label hint, DataGridView grid, bool showDuring,
             DataGridViewCellStyle alt, DataGridViewCellStyle header, DataGridViewCellStyle cell)
@@ -743,15 +779,18 @@ namespace PoolTournament.Forms
 
             grid.AutoGenerateColumns = false;
             grid.Columns.Clear(); // chỉ thêm đúng các cột dưới đây, không đặt ColumnCount
-            if (showDuring) grid.Columns.Add(UiTheme.Col("during", "Giai đoạn", 11, true));
-            grid.Columns.Add(UiTheme.Col("time", "Thời gian", 18));
-            grid.Columns.Add(UiTheme.Col("table", "Bàn", 10));
-            grid.Columns.Add(UiTheme.Col("round", "Vòng", 12));
-            grid.Columns.Add(UiTheme.Col("m", "Trận", 6, true));
-            grid.Columns.Add(UiTheme.Col("p1", "Cơ thủ 1", 17));
-            grid.Columns.Add(UiTheme.Col("p2", "Cơ thủ 2", 17));
-            grid.Columns.Add(UiTheme.Col("status", "Trạng thái", 10, true));
-            grid.Columns.Add(UiTheme.Col("tour", "Giải đấu", 16));
+            if (showDuring) grid.Columns.Add(UiTheme.Col("during", "Giai đoạn", 10, true));
+            grid.Columns.Add(UiTheme.Col("time", "Thời gian dự kiến", 15));
+            grid.Columns.Add(UiTheme.Col("table", "Bàn", 9));
+            grid.Columns.Add(UiTheme.Col("round", "Vòng", 10));
+            grid.Columns.Add(UiTheme.Col("m", "Trận", 5, true));
+            grid.Columns.Add(UiTheme.Col("p1", "Cơ thủ 1", 14));
+            grid.Columns.Add(UiTheme.Col("p2", "Cơ thủ 2", 14));
+            grid.Columns.Add(UiTheme.Col("status", "Trạng thái", 9, true));
+            grid.Columns.Add(UiTheme.Col("tour", "Giải đấu", 13));
+            grid.Columns.Add(UiTheme.Col("ref", "Trọng tài", 11));
+            grid.Columns.Add(UiTheme.Col("actualStart", "Bắt đầu thực tế", 12));
+            grid.Columns.Add(UiTheme.Col("actualEnd", "Kết thúc thực tế", 12));
         }
 
         private static Control MakeField(string label, Control input, Control extra = null)
@@ -779,6 +818,68 @@ namespace PoolTournament.Forms
             return p;
         }
 
+
+        private void BuildStatsPanel()
+        {
+            _statsPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = BgMain,
+                Padding = new Padding(16, 4, 16, 6),
+                Margin = new Padding(0),
+                WrapContents = true
+            };
+            _valStatTotal = new Label(); _statTotal = MakeStatCard("Tất cả trận", _valStatTotal, Color.FromArgb(245, 197, 24), Color.FromArgb(60, 46, 8));
+            _valStatDone = new Label(); _statDone = MakeStatCard("Đã xong", _valStatDone, Color.FromArgb(59, 130, 246), Color.FromArgb(16, 38, 84));
+            _valStatOngoing = new Label(); _statOngoing = MakeStatCard("Đang đấu", _valStatOngoing, Color.FromArgb(34, 197, 94), Color.FromArgb(10, 52, 30));
+            _valStatPending = new Label(); _statPending = MakeStatCard("Chờ", _valStatPending, Color.FromArgb(253, 224, 71), Color.FromArgb(62, 54, 10));
+            _valStatReady = new Label(); _statReady = MakeStatCard("Chờ thi đấu", _valStatReady, Color.FromArgb(99, 102, 241), Color.FromArgb(28, 28, 72));
+            _valStatUnscheduled = new Label(); _statUnscheduled = MakeStatCard("Chưa xếp lịch", _valStatUnscheduled, Color.FromArgb(251, 146, 60), Color.FromArgb(68, 36, 10));
+            _valStatNoTable = new Label(); _statNoTable = MakeStatCard("Chờ xếp bàn", _valStatNoTable, Color.FromArgb(132, 204, 22), Color.FromArgb(34, 54, 8));
+            _statsPanel.Controls.AddRange(new Control[] { _statTotal, _statDone, _statOngoing, _statPending, _statReady, _statUnscheduled, _statNoTable });
+        }
+
+        private static Panel MakeStatCard(string title, Label valueLabel, Color accent, Color accentBg)
+        {
+            var card = new Panel
+            {
+                Width = 170,
+                Height = 68,
+                Margin = new Padding(0, 0, 10, 8),
+                BackColor = Color.FromArgb(11, 26, 64),
+                Padding = new Padding(10, 8, 10, 8)
+            };
+            card.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var b = new SolidBrush(card.BackColor);
+                e.Graphics.FillRectangle(b, card.ClientRectangle);
+                using var pen = new Pen(Color.FromArgb(55, accent), 1);
+                e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+                using var top = new SolidBrush(accent);
+                e.Graphics.FillRectangle(top, 0, 0, card.Width, 3);
+            };
+            var lblTitle = new Label
+            {
+                Text = title,
+                Dock = DockStyle.Top,
+                Height = 20,
+                ForeColor = Color.FromArgb(182, 198, 226),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                BackColor = Color.Transparent
+            };
+            valueLabel.Dock = DockStyle.Fill;
+            valueLabel.Text = "0";
+            valueLabel.ForeColor = accent;
+            valueLabel.Font = new Font("Segoe UI", 18f, FontStyle.Bold);
+            valueLabel.BackColor = Color.Transparent;
+            valueLabel.TextAlign = ContentAlignment.MiddleLeft;
+            card.Controls.Add(valueLabel);
+            card.Controls.Add(lblTitle);
+            return card;
+        }
         private void InitFilterChoices()
         {
             _cboRound.Items.Clear();
@@ -787,8 +888,13 @@ namespace PoolTournament.Forms
                 _cboRound.Items.Add(new RoundItem(code, RoundCode.Display(code)));
             _cboRound.SelectedIndex = 0;
 
+            _cboFilterTable.Items.Clear();
+            _cboFilterTable.Items.Add(new TableItem(null, "(Tất cả bàn)"));
+            _cboFilterTable.Items.Add(new TableItem(Guid.Empty, "(Chưa xếp bàn)"));
+            _cboFilterTable.SelectedIndex = 0;
+
             _cboStatus.Items.Clear();
-            _cboStatus.Items.AddRange(new object[] { "(Tất cả)", "Chờ", "Đang đấu", "Xong", "Chưa xếp lịch" });
+            _cboStatus.Items.AddRange(new object[] { "(Tất cả)", "Chờ", "Đang đấu", "Xong", "Chưa xếp lịch", "Chưa xếp" });
             _cboStatus.SelectedIndex = 0;
 
             _cboDateMode.Items.Clear();
@@ -831,9 +937,15 @@ namespace PoolTournament.Forms
         private TableLayoutPanel tabStrip;
         private FlowLayoutPanel tabButtons;
         private FlowLayoutPanel exportWrap;
+        private RoundedButton _btnTabToday;
         private RoundedButton _btnTabAll;
         private RoundedButton _btnTabRecent;
         private RoundedButton _btnTabUpcoming;
+        private FlowLayoutPanel _statsPanel;
+        private Label _valStatTotal, _valStatDone, _valStatOngoing, _valStatPending;
+        private Label _valStatReady, _valStatUnscheduled, _valStatNoTable;
+        private Panel _statTotal, _statDone, _statOngoing, _statPending;
+        private Panel _statReady, _statUnscheduled, _statNoTable;
 
         // Hàng 1: chọn giải & soạn lịch cho trận đang chọn
         private DarkComboBox _cboTournament;
@@ -864,11 +976,13 @@ namespace PoolTournament.Forms
         private DarkDateTimePicker _dtTo;
         private FlowLayoutPanel _dateInputs;
 
-        // 3 tab: Tất cả / Vừa diễn ra / Sắp diễn ra
+        // 4 tab: Hôm nay / Tất cả / Vừa diễn ra / Sắp diễn ra
         private TabControl _tabs;
+        private DataGridView _gridToday;
         private DataGridView _gridAll;
         private DataGridView _gridRecent;
         private DataGridView _gridUpcoming;
+        private Label _lblTodayHint;
         private Label _lblAllHint;
         private Label _lblRecentHint;
         private Label _lblUpcomingHint;

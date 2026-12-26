@@ -7,6 +7,7 @@ namespace PoolTournament.Forms
     public partial class ScheduleForm : Form
     {
         private List<ScheduleRow> _rows = new();
+        private List<ScheduleRow> _rowsToday = new();
         private List<ScheduleRow> _rowsAll = new();
         private List<ScheduleRow> _rowsRecent = new();
         private List<ScheduleRow> _rowsUpcoming = new();
@@ -117,7 +118,7 @@ namespace PoolTournament.Forms
             _dtFrom.ValueChanged += (_, _) => ApplyFilters();
             _dtTo.ValueChanged += (_, _) => ApplyFilters();
 
-            foreach (var grid in new[] { _gridAll, _gridRecent, _gridUpcoming })
+            foreach (var grid in new[] { _gridToday, _gridAll, _gridRecent, _gridUpcoming })
             {
                 grid.SelectionChanged += (_, _) => SyncSelectionToEditor();
                 grid.CellFormatting += (s, e) => FormatGridCellCore(s, e, SourceOf(grid));
@@ -125,17 +126,19 @@ namespace PoolTournament.Forms
                 {
                     if (grid.CurrentRow?.Tag is Guid id)
                     {
-                        SelectTab(0);
+                        SelectTab(1);
                         Reselect(id);
                     }
                 };
             }
-            _btnTabAll.Click += (_, _) => SelectTab(0);
-            _btnTabRecent.Click += (_, _) => SelectTab(1);
-            _btnTabUpcoming.Click += (_, _) => SelectTab(2);
+            _btnTabToday.Click += (_, _) => SelectTab(0);
+            _btnTabAll.Click += (_, _) => SelectTab(1);
+            _btnTabRecent.Click += (_, _) => SelectTab(2);
+            _btnTabUpcoming.Click += (_, _) => SelectTab(3);
             _tabs.SelectedIndexChanged += (_, _) =>
             {
                 UpdateTabStrip();
+                ApplyFilters();
                 SyncSelectionToEditor();
             };
 
@@ -165,12 +168,14 @@ namespace PoolTournament.Forms
         }
         private DataGridView ActiveGrid() => _tabs.SelectedIndex switch
         {
-            1 => _gridRecent,
-            2 => _gridUpcoming,
+            0 => _gridToday,
+            2 => _gridRecent,
+            3 => _gridUpcoming,
             _ => _gridAll
         };
 
         private List<ScheduleRow> SourceOf(DataGridView grid) =>
+            ReferenceEquals(grid, _gridToday) ? _rowsToday :
             ReferenceEquals(grid, _gridRecent) ? _rowsRecent :
             ReferenceEquals(grid, _gridUpcoming) ? _rowsUpcoming : _rowsAll;
 
@@ -266,6 +271,7 @@ namespace PoolTournament.Forms
 
             _cboFilterTable.Items.Clear();
             _cboFilterTable.Items.Add(new TableItem(null, "(Tất cả bàn)"));
+            _cboFilterTable.Items.Add(new TableItem(Guid.Empty, "(Chưa xếp bàn)"));
             foreach (var t in _tables) _cboFilterTable.Items.Add(t);
             _cboFilterTable.SelectedIndex = 0;
         }
@@ -286,7 +292,9 @@ namespace PoolTournament.Forms
             {
                 bool hit = r.Player1Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
                         || r.Player2Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                        || r.TournamentTitle.Contains(kw, StringComparison.OrdinalIgnoreCase);
+                        || r.TournamentTitle.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                        || r.TableName.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                        || r.RefereeName.Contains(kw, StringComparison.OrdinalIgnoreCase);
                 if (!hit) return false;
             }
             var round = _cboRound.SelectedItem as RoundItem;
@@ -296,10 +304,12 @@ namespace PoolTournament.Forms
             if (mno.Length > 0 && (!int.TryParse(mno, out int n) || r.Match.MatchNumber != n)) return false;
 
             var ft = _cboFilterTable.SelectedItem as TableItem;
-            if (ft?.Id.HasValue == true && r.Match.TableId != ft.Id) return false;
+            if (ft != null && ft.Id == Guid.Empty && r.Match.TableId.HasValue) return false;
+            else if (ft?.Id.HasValue == true && r.Match.TableId != ft.Id) return false;
 
             string st = _cboStatus.SelectedItem?.ToString() ?? "(Tất cả)";
             if (st == "Chưa xếp lịch") { if (r.Match.ScheduledTime.HasValue) return false; }
+            else if (st == "Chưa xếp") { if (r.Match.ScheduledTime.HasValue || r.Match.TableId.HasValue) return false; }
             else if (st == "Chờ" && r.Match.Status != MatchStatus.Pending) return false;
             else if (st == "Đang đấu" && r.Match.Status != MatchStatus.Ongoing) return false;
             else if (st == "Xong" && r.Match.Status != MatchStatus.Completed) return false;
@@ -336,19 +346,47 @@ namespace PoolTournament.Forms
 
             var baseRows = _rows.Where(r => MatchesFilters(r)).ToList();
             _rowsAll = baseRows;
+            _rowsToday = baseRows.Where(r =>
+                    r.StartLocal?.Date == DateTime.Today
+                    || r.Match.Status == MatchStatus.Ongoing
+                    || r.ActualStartLocal?.Date == DateTime.Today
+                    || r.ActualEndLocal?.Date == DateTime.Today)
+                .OrderBy(r => r.Match.Status == MatchStatus.Ongoing ? 0 : 1)
+                .ThenBy(r => r.StartLocal ?? r.ActualStartLocal ?? r.ActualEndLocal)
+                .ThenBy(r => r.Match.MatchNumber)
+                .ToList();
             _rowsRecent = _rows.Where(r => MatchesFilters(r, ignoreDate: true) && IsRecent(r, now, recentFrom)).ToList();
             _rowsUpcoming = _rows.Where(r => MatchesFilters(r, ignoreDate: true) && IsUpcoming(r, now, upcomingTo)).ToList();
 
+            _lblTodayHint.Text = $"Hôm nay ({DateTime.Today:dd/MM/yyyy}): {_rowsToday.Count} trận (gồm lịch hôm nay, đang đấu, hoặc có thực tế trong ngày).";
             _lblAllHint.Text = $"Toàn bộ trận theo bộ lọc hiện tại: {_rowsAll.Count} trận.";
             _lblRecentHint.Text = $"Cửa sổ {recentFrom:dd/MM HH:mm} → {now:dd/MM HH:mm} | Đã diễn ra trong 5h & Đang diễn ra: {_rowsRecent.Count} trận.";
             _lblUpcomingHint.Text = $"Cửa sổ {now:dd/MM HH:mm} → {upcomingTo:dd/MM HH:mm} | Sắp diễn ra trong 5h: {_rowsUpcoming.Count} trận.";
 
+            FillGrid(_gridToday, _rowsToday, false, now);
             FillGrid(_gridAll, _rowsAll, false, now);
             FillGrid(_gridRecent, _rowsRecent, true, now);
             FillGrid(_gridUpcoming, _rowsUpcoming, true, now);
 
+            UpdateStats(GetActiveRowsForStats());
             _lblStatus.Text = $"Tổng: {_rows.Count} trận | Đang hiện: {_rowsAll.Count} | Đã xếp lịch: {_rows.Count(x => x.Match.ScheduledTime.HasValue)} | Chưa xếp: {_rows.Count(x => !x.Match.ScheduledTime.HasValue)}{_configSummary}";
             SyncSelectionToEditor();
+        }
+
+        private List<ScheduleRow> GetActiveRowsForStats() => ActiveGrid() == _gridToday ? _rowsToday :
+            ActiveGrid() == _gridAll ? _rowsAll :
+            ActiveGrid() == _gridRecent ? _rowsRecent : _rowsUpcoming;
+
+        private void UpdateStats(List<ScheduleRow> list)
+        {
+            void Set(Label l, int v) { if (l != null) l.Text = v.ToString(); }
+            Set(_valStatTotal, list.Count);
+            Set(_valStatDone, list.Count(r => r.Match.Status == MatchStatus.Completed));
+            Set(_valStatOngoing, list.Count(r => r.Match.Status == MatchStatus.Ongoing));
+            Set(_valStatPending, list.Count(r => r.Match.Status == MatchStatus.Pending));
+            Set(_valStatReady, list.Count(r => r.Match.Status == MatchStatus.Pending && r.StartLocal.HasValue && r.Match.TableId.HasValue));
+            Set(_valStatUnscheduled, list.Count(r => !r.StartLocal.HasValue));
+            Set(_valStatNoTable, list.Count(r => r.Match.Status == MatchStatus.Pending && !r.Match.TableId.HasValue));
         }
 
         private static bool IsRecent(ScheduleRow r, DateTime now, DateTime from)
@@ -387,7 +425,10 @@ namespace PoolTournament.Forms
                 row.Cells[c++].Value = r.Player1Name;
                 row.Cells[c++].Value = r.Player2Name;
                 row.Cells[c++].Value = r.Match.Status;
-                row.Cells[c].Value = r.TournamentTitle;
+                row.Cells[c++].Value = r.TournamentTitle;
+                row.Cells[c++].Value = r.RefereeName;
+                row.Cells[c++].Value = r.ActualStartLocal?.ToString("dd/MM/yyyy HH:mm") ?? "";
+                row.Cells[c].Value = r.ActualEndLocal?.ToString("dd/MM/yyyy HH:mm") ?? "";
             }
         }
 
@@ -809,7 +850,8 @@ namespace PoolTournament.Forms
             try
             {
                 if (!AuthSession.EnsurePermission(AuthSession.IsAdmin || AuthSession.IsReferee, "xuất lịch thi đấu", this)) return;
-                var rows = ActiveGrid() == _gridAll ? _rowsAll :
+                var rows = ActiveGrid() == _gridToday ? _rowsToday :
+                           ActiveGrid() == _gridAll ? _rowsAll :
                            ActiveGrid() == _gridRecent ? _rowsRecent : _rowsUpcoming;
                 if (rows.Count == 0)
                 {
@@ -817,7 +859,8 @@ namespace PoolTournament.Forms
                     return;
                 }
 
-                string suffix = ActiveGrid() == _gridRecent ? "_VuaDienRa" :
+                string suffix = ActiveGrid() == _gridToday ? "_HomNay" :
+                                ActiveGrid() == _gridRecent ? "_VuaDienRa" :
                                 ActiveGrid() == _gridUpcoming ? "_SapDienRa" : "";
                 string title = $"Lịch thi đấu - {_tourTitle}" + (suffix.Length > 0 ? $" - {_tabs.SelectedTab?.Text}" : "");
                 string? configNote = _config == null ? null :

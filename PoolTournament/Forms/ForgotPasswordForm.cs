@@ -14,18 +14,21 @@ namespace PoolTournament.Forms
 {
     public partial class ForgotPasswordForm : Form
     {
-        // Bảng màu Modern Pool Club (Đồng bộ với PlayerForm, LoginForm, RegisterForm)
-        private static readonly Color BgFeltDark = Color.FromArgb(10, 28, 22);     // #0A1C16
-        private static readonly Color BgCard = Color.FromArgb(17, 43, 34);         // #112B22
-        private static readonly Color BgInput = Color.FromArgb(8, 22, 17);         // #081611
-        private static readonly Color BgDisabled = Color.FromArgb(24, 52, 42);     // #18342A
-        private static readonly Color BorderFelt = Color.FromArgb(34, 76, 60);     // #224C3C
-        private static readonly Color AccentGold = Color.FromArgb(234, 179, 8);    // #EAB308
+        // Bảng màu Midnight Navy (đồng bộ ChangePasswordForm / Trang chủ)
+        private static readonly Color BgMain      = Color.FromArgb(9, 17, 38);
+        private static readonly Color BgCard      = Color.FromArgb(15, 23, 42);
+        private static readonly Color BgInput     = Color.FromArgb(22, 34, 56);
+        private static readonly Color BgInputFocus= Color.FromArgb(28, 44, 72);
+        private static readonly Color BgDisabled  = Color.FromArgb(30, 41, 66);
+        private static readonly Color BorderInput = Color.FromArgb(45, 66, 99);
+        private static readonly Color BorderCard  = Color.FromArgb(36, 59, 83);
+        private static readonly Color AccentGold  = Color.FromArgb(245, 197, 24);
         private static readonly Color AccentGoldHover = Color.FromArgb(250, 204, 21);
-        private static readonly Color AccentEmerald = Color.FromArgb(16, 185, 129);// #10B981
-        private static readonly Color TextIvory = Color.FromArgb(241, 245, 242);   // #F1F5F2
-        private static readonly Color TextMuted = Color.FromArgb(148, 179, 166);   // #94B3A6
-        private static readonly Color TextDark = Color.FromArgb(14, 24, 20);
+        private static readonly Color AccentBlue  = Color.FromArgb(59, 130, 246);
+        private static readonly Color AccentEmerald = Color.FromArgb(16, 185, 129);
+        private static readonly Color TextIvory   = Color.FromArgb(241, 245, 249);
+        private static readonly Color TextMuted   = Color.FromArgb(148, 163, 184);
+        private static readonly Color TextDark    = Color.FromArgb(15, 23, 42);
 
         private static readonly Dictionary<string, (string Otp, DateTime ExpireTime)> otpStore
             = new Dictionary<string, (string, DateTime)>();
@@ -74,7 +77,7 @@ namespace PoolTournament.Forms
         private void SetupForgotUI()
         {
             this.Text = "Pool Club • Khôi phục mật khẩu";
-            this.BackColor = BgFeltDark;
+            this.BackColor = BgMain;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.Sizable;
             this.MaximizeBox = true;
@@ -204,7 +207,7 @@ namespace PoolTournament.Forms
             // Đường phân cách mảnh trước bước đặt mật khẩu
             Panel divider = new Panel
             {
-                BackColor = BorderFelt,
+                BackColor = BorderInput,
                 Dock = DockStyle.Fill,
                 Height = 1,
                 Margin = new Padding(0, 0, 0, 14)
@@ -247,8 +250,8 @@ namespace PoolTournament.Forms
                 Margin = new Padding(0)
             };
             btnBack.FlatAppearance.BorderSize = 0;
-            btnBack.FlatAppearance.MouseOverBackColor = BgCard;
-            btnBack.FlatAppearance.MouseDownBackColor = BgCard;
+            btnBack.FlatAppearance.MouseOverBackColor = Color.Transparent;
+            btnBack.FlatAppearance.MouseDownBackColor = Color.Transparent;
             btnBack.MouseEnter += (s, e) => btnBack.ForeColor = AccentGold;
             btnBack.MouseLeave += (s, e) => btnBack.ForeColor = TextMuted;
             btnBack.Click += (s, e) => this.Close();
@@ -302,14 +305,13 @@ namespace PoolTournament.Forms
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(0, 0, pnlForgotPassword.Width - 1, pnlForgotPassword.Height - 1);
             using (var borderPath = CreateRoundedPath(rect, 16))
-            using (var borderPen = new Pen(Color.FromArgb(115, 234, 179, 8), 1.4f))
+            using (var borderPen = new Pen(BorderCard, 1.4f))
             {
                 e.Graphics.DrawPath(borderPen, borderPath);
             }
             using (var goldBrush = new SolidBrush(AccentGold))
             {
-                int barWidth = Math.Min(120, pnlForgotPassword.Width - 60);
-                e.Graphics.FillRectangle(goldBrush, (pnlForgotPassword.Width - barWidth) / 2, 0, barWidth, 3);
+                e.Graphics.FillRectangle(goldBrush, 0, 0, pnlForgotPassword.Width, 2);
             }
         }
 
@@ -388,7 +390,7 @@ namespace PoolTournament.Forms
 
             Panel borderPanel = new Panel
             {
-                BackColor = BorderFelt,
+                BackColor = BorderInput,
                 Padding = new Padding(1),
                 Dock = DockStyle.Fill,
                 Height = boxHeight
@@ -451,7 +453,7 @@ namespace PoolTournament.Forms
                     TabStop = false
                 };
                 btnToggle.FlatAppearance.BorderSize = 0;
-                btnToggle.FlatAppearance.MouseOverBackColor = BgCard;
+                btnToggle.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 45, 74);
                 btnToggle.Click += (s, e) =>
                 {
                     if (!textBox.Enabled) return;
@@ -474,8 +476,8 @@ namespace PoolTournament.Forms
 
             innerPanel.Controls.Add(icon);
 
-            textBox.Enter += (s, e) => borderPanel.BackColor = AccentGold;
-            textBox.Leave += (s, e) => borderPanel.BackColor = BorderFelt;
+            textBox.Enter += (s, e) => { borderPanel.BackColor = AccentBlue; innerPanel.BackColor = BgInputFocus; textBox.BackColor = BgInputFocus; icon.BackColor = BgInputFocus; if (innerPanel.Controls.OfType<Button>().FirstOrDefault() is Button t) t.BackColor = BgInputFocus; };
+            textBox.Leave += (s, e) => { borderPanel.BackColor = BorderInput; innerPanel.BackColor = BgInput; textBox.BackColor = BgInput; icon.BackColor = BgInput; if (innerPanel.Controls.OfType<Button>().FirstOrDefault() is Button t) t.BackColor = BgInput; };
 
             return borderPanel;
         }
@@ -484,6 +486,9 @@ namespace PoolTournament.Forms
         private void InitState()
         {
             txtOTP.MaxLength = 6;
+            txtEmail.MaxLength = 254;
+            txtNewPassword.MaxLength = 64;
+            txtConfirmPassword.MaxLength = 64;
             txtOTP.Enabled = false;
             txtNewPassword.Enabled = false;
             txtConfirmPassword.Enabled = false;

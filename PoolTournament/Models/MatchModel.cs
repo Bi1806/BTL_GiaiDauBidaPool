@@ -53,7 +53,16 @@ namespace PoolTournament.Models
         [Column("scheduled_end_time", NullValueHandling = NullValueHandling.Include)]
         public DateTime? ScheduledEndTime { get; set; }
 
+        [Column("actual_start_time", NullValueHandling = NullValueHandling.Include)]
+        public DateTime? ActualStartTime { get; set; }
+
+        [Column("actual_end_time", NullValueHandling = NullValueHandling.Include)]
+        public DateTime? ActualEndTime { get; set; }
+
         [Column("estimated_minutes")]
         public int EstimatedMinutes { get; set; } = 45;
+
+        [Column("referee_name", NullValueHandling = NullValueHandling.Include)]
+        public string? RefereeName { get; set; }
     }
 }

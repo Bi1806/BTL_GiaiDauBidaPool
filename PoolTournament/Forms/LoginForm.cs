@@ -1,4 +1,4 @@
-using PoolTournament.Forms;
+﻿using PoolTournament.Forms;
 using PoolTournament.Models;
 using PoolTournament.Services;
 using System;
@@ -14,18 +14,35 @@ namespace PoolTournament
     public partial class LoginForm : Form
     {
         // Bảng màu Modern Pool Club (Đồng bộ với PlayerForm)
-        private static readonly Color BgFeltDark = Color.FromArgb(10, 28, 22);     // #0A1C16
-        private static readonly Color BgCard = Color.FromArgb(15, 39, 31);         // #0F271F
-        private static readonly Color BgInput = Color.FromArgb(8, 22, 17);         // #081611
-        private static readonly Color BorderFelt = Color.FromArgb(46, 98, 78);     // #2E624E
-        private static readonly Color AccentGold = Color.FromArgb(234, 179, 8);    // #EAB308
-        private static readonly Color AccentGoldHover = Color.FromArgb(250, 204, 21);
-        private static readonly Color AccentGoldPress = Color.FromArgb(202, 150, 6);
-        private static readonly Color TextIvory = Color.FromArgb(241, 245, 242);   // #F1F5F2
-        private static readonly Color TextMuted = Color.FromArgb(178, 204, 193);   // #B2CCC1 (sáng hơn, dễ đọc)
+        // Bảng màu Midnight Navy (đồng bộ ChangePasswordForm / Trang chủ)
+        private static readonly Color BgMain      = Color.FromArgb(9, 17, 38);      // #091126
+        private static readonly Color BgCard      = Color.FromArgb(235, 15, 23, 42); // #0F172A (opacity ~0.92)
+        private static readonly Color BgInput     = Color.FromArgb(22, 34, 56);      // #162238
+        private static readonly Color BgInputFocus= Color.FromArgb(28, 44, 72);      // sáng hơn khi focus
+        private static readonly Color BorderInput = Color.FromArgb(45, 66, 99);      // #2D4263
+        private static readonly Color BorderCard  = Color.FromArgb(36, 59, 83);      // #243B53
+        private static readonly Color AccentGold  = Color.FromArgb(245, 197, 24);    // #F5C518
+        private static readonly Color AccentGoldHover = Color.FromArgb(250, 204, 21); // #FACC15
+        private static readonly Color AccentGoldPress = Color.FromArgb(202, 160, 10);
+        private static readonly Color AccentBlue  = Color.FromArgb(59, 130, 246);    // #3B82F6 (focus)
+        private static readonly Color TextIvory   = Color.FromArgb(241, 245, 249);   // #F1F5F9
+        private static readonly Color TextMuted   = Color.FromArgb(148, 163, 184);   // #94A3B8
+        private static readonly Color TextDark    = Color.FromArgb(15, 23, 42);      // #0F172A (chữ trên nút vàng)
+        private static readonly Color BorderDanger = Color.FromArgb(248, 113, 113);
 
         private PictureBox? logo;
         private Button btnRegister = null!;
+        private Label lblCooldown = null!;
+        private System.Windows.Forms.Timer? cooldownTimer;
+        private static readonly Dictionary<string, LoginAttemptState> _attempts = new(StringComparer.OrdinalIgnoreCase);
+        private string? _cooldownKey;
+
+        private sealed class LoginAttemptState
+        {
+            public int FailCount;
+            public DateTime? CooldownUntil;
+            public bool Locked;
+        }
 
         public LoginForm()
         {
@@ -90,7 +107,7 @@ namespace PoolTournament
         private void SetupLoginUI()
         {
             this.Text = "Pool Club • Đăng nhập";
-            this.BackColor = BgFeltDark;
+            this.BackColor = BgMain;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.Sizable;
             this.MaximizeBox = true;
@@ -102,7 +119,7 @@ namespace PoolTournament
 
             pnlLogin.SuspendLayout();
             pnlLogin.Controls.Clear();
-            pnlLogin.BackColor = BgCard;
+            pnlLogin.BackColor = Color.FromArgb(15, 23, 42);
             pnlLogin.BorderStyle = BorderStyle.None;
             pnlLogin.AutoSize = true;
             pnlLogin.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -119,7 +136,7 @@ namespace PoolTournament
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 ColumnCount = 1,
                 Location = new Point(38, 30),
                 Margin = new Padding(0)
@@ -161,6 +178,7 @@ namespace PoolTournament
             AddRow(tlpCard, lblUsername);
 
             Panel userBox = CreateInputBox(txtUsername, "👤", "Nhập tên đăng nhập...", isPassword: false);
+            txtUsername.MaxLength = 100;
             userBox.Margin = new Padding(0, 0, 0, 14);
             AddRow(tlpCard, userBox);
 
@@ -169,6 +187,7 @@ namespace PoolTournament
             AddRow(tlpCard, lblPassword);
 
             Panel passBox = CreateInputBox(txtPassword, "🔒", "Nhập mật khẩu...", isPassword: true);
+            txtPassword.MaxLength = 64;
             passBox.Margin = new Padding(0, 0, 0, 8);
             AddRow(tlpCard, passBox);
 
@@ -193,8 +212,22 @@ namespace PoolTournament
 
             // 7. Nút Đăng nhập (bo góc 10px + hiệu ứng hover/click)
             btnLogin.Text = "ĐĂNG NHẬP";
+            // Thông báo / đếm ngược khi bị tạm chờ đăng nhập
+            lblCooldown = new Label
+            {
+                Text = string.Empty,
+                ForeColor = BorderDanger,
+                BackColor = Color.FromArgb(15, 23, 42),
+                Font = new Font("Segoe UI", 9F, FontStyle.Italic),
+                AutoSize = true,
+                MaximumSize = new Size(380, 0),
+                Visible = false,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            AddRow(tlpCard, lblCooldown);
+
             btnLogin.BackColor = AccentGold;
-            btnLogin.ForeColor = Color.FromArgb(14, 24, 20);
+            btnLogin.ForeColor = TextDark;
             btnLogin.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
             btnLogin.FlatStyle = FlatStyle.Flat;
             btnLogin.FlatAppearance.BorderSize = 0;
@@ -204,7 +237,7 @@ namespace PoolTournament
             btnLogin.Dock = DockStyle.Fill;
             btnLogin.Height = 46;
             btnLogin.Margin = new Padding(0, 0, 0, 14);
-            btnLogin.SizeChanged += (s, e) => ApplyRoundedRegion(btnLogin, 10);
+            btnLogin.SizeChanged += (s, e) => ApplyRoundedRegion(btnLogin, 8);
             AddRow(tlpCard, btnLogin);
 
             // 8. Nút Đăng ký (AutoSize + căn giữa)
@@ -233,7 +266,7 @@ namespace PoolTournament
             pnlLogin.Controls.Add(tlpCard);
             pnlLogin.ResumeLayout(true);
             ApplyRoundedRegion(pnlLogin, 16);
-            ApplyRoundedRegion(btnLogin, 10);
+            ApplyRoundedRegion(btnLogin, 8);
             CenterLoginPanel();
         }
 
@@ -251,7 +284,7 @@ namespace PoolTournament
             var rect = new Rectangle(0, 0, pnlLogin.Width - 1, pnlLogin.Height - 1);
 
             using (var borderPath = CreateRoundedPath(rect, 16))
-            using (var borderPen = new Pen(Color.FromArgb(115, 234, 179, 8), 1.4f))
+            using (var borderPen = new Pen(BorderCard, 1.4f))
             {
                 e.Graphics.DrawPath(borderPen, borderPath);
             }
@@ -350,7 +383,11 @@ namespace PoolTournament
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var r = new Rectangle(0, 0, container.Width - 1, container.Height - 1);
                 using var path = CreateRoundedPath(r, 8);
-                using var pen = new Pen(isFocused ? AccentGold : BorderFelt, isFocused ? 1.8f : 1.1f);
+                using var pen = new Pen(isFocused ? AccentBlue : BorderInput, isFocused ? 1.8f : 1.1f);
+                using (var fill = new SolidBrush(isFocused ? BgInputFocus : BgInput))
+                {
+                    e.Graphics.FillPath(fill, path);
+                }
                 e.Graphics.DrawPath(pen, path);
             };
 
@@ -411,7 +448,7 @@ namespace PoolTournament
                     TabStop = false
                 };
                 btnToggle.FlatAppearance.BorderSize = 0;
-                btnToggle.FlatAppearance.MouseOverBackColor = BgCard;
+                btnToggle.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 45, 74);
                 btnToggle.Click += (s, e) =>
                 {
                     if (textBox.UseSystemPasswordChar)
@@ -436,11 +473,19 @@ namespace PoolTournament
             textBox.Enter += (s, e) =>
             {
                 isFocused = true;
+                innerPanel.BackColor = BgInputFocus;
+                textBox.BackColor = BgInputFocus;
+                icon.BackColor = BgInputFocus;
+                foreach (Control c in innerPanel.Controls) if (c is Button b) b.BackColor = BgInputFocus;
                 container.Invalidate();
             };
             textBox.Leave += (s, e) =>
             {
                 isFocused = false;
+                innerPanel.BackColor = BgInput;
+                textBox.BackColor = BgInput;
+                icon.BackColor = BgInput;
+                foreach (Control c in innerPanel.Controls) if (c is Button b) b.BackColor = BgInput;
                 container.Invalidate();
             };
 
@@ -459,50 +504,289 @@ namespace PoolTournament
         // XỬ LÝ ĐĂNG NHẬP VỚI SUPABASE
         // ==========================================
         // Đổi Placeholder / nhãn ô tài khoản thành: "Tên đăng nhập hoặc Gmail"
+        private LoginAttemptState GetAttemptState(string key)
+        {
+            if (!_attempts.TryGetValue(key, out var st))
+            {
+                st = new LoginAttemptState();
+                _attempts[key] = st;
+            }
+            return st;
+        }
+
+        private static string NormalizeLoginKey(string identifier)
+            => (identifier ?? string.Empty).Trim().ToLowerInvariant();
+
+                                private void StartCooldown(string key, TimeSpan duration, string reason)
+        {
+            var st = GetAttemptState(key);
+            st.CooldownUntil = DateTime.Now.Add(duration);
+            _cooldownKey = key;
+            if (lblCooldown != null)
+            {
+                lblCooldown.Text = reason;
+                lblCooldown.Visible = true;
+            }
+            SetLoginBlocked(true);
+
+            cooldownTimer ??= new System.Windows.Forms.Timer { Interval = 1000 };
+            cooldownTimer.Tick -= CooldownTimer_Tick;
+            cooldownTimer.Tick += CooldownTimer_Tick;
+            cooldownTimer.Start();
+            UpdateCooldownLabel();
+        }
+
+        private void CooldownTimer_Tick(object? sender, EventArgs e)
+        {
+            if (IsDisposed || Disposing) { cooldownTimer?.Stop(); return; }
+            UpdateCooldownLabel();
+        }
+
+        private void UpdateCooldownLabel()
+        {
+            if (IsDisposed || Disposing || lblCooldown == null || btnLogin == null) return;
+            if (string.IsNullOrWhiteSpace(_cooldownKey) || !_attempts.TryGetValue(_cooldownKey, out var st))
+            {
+                EndCooldown();
+                return;
+            }
+
+            if (st.Locked)
+            {
+                cooldownTimer?.Stop();
+                if (lblCooldown != null)
+                {
+                    lblCooldown.Text = "Tài khoản đã bị khóa tạm thời do nhập sai quá nhiều lần. Vui lòng liên hệ Quản trị viên.";
+                    lblCooldown.Visible = true;
+                }
+                SetLoginBlocked(true, locked: true);
+                return;
+            }
+
+            if (!st.CooldownUntil.HasValue)
+            {
+                EndCooldown();
+                return;
+            }
+
+            var remain = st.CooldownUntil.Value - DateTime.Now;
+            if (remain <= TimeSpan.Zero)
+            {
+                st.CooldownUntil = null;
+                EndCooldown();
+                return;
+            }
+
+            if (lblCooldown != null)
+            {
+                if (lblCooldown != null)
+            {
+                lblCooldown.Text = $"Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau {FormatRemain(remain)}.";
+                lblCooldown.Visible = true;
+            }
+            }
+            SetLoginBlocked(true);
+        }
+
+        private void EndCooldown()
+        {
+            cooldownTimer?.Stop();
+            if (lblCooldown != null)
+            {
+                lblCooldown.Visible = false;
+                lblCooldown.Text = string.Empty;
+            }
+            if (btnLogin != null) SetLoginBlocked(false);
+        }
+
+        private static string FormatRemain(TimeSpan remain)
+        {
+            int totalSeconds = Math.Max(0, (int)Math.Ceiling(remain.TotalSeconds));
+            var ts = TimeSpan.FromSeconds(totalSeconds);
+            return ts.TotalHours >= 1 ? ts.ToString(@"hh\:mm\:ss") : ts.ToString(@"mm\:ss");
+        }
+
+        private void SetLoginBlocked(bool blocked, bool locked = false)
+        {
+            if (btnLogin == null || btnLogin.IsDisposed) return;
+            btnLogin.Enabled = !blocked;
+            if (blocked)
+            {
+                btnLogin.BackColor = BgMain;
+                btnLogin.ForeColor = AccentGold;
+                btnLogin.FlatAppearance.BorderSize = 2;
+                btnLogin.FlatAppearance.BorderColor = AccentGold;
+                btnLogin.Cursor = Cursors.Default;
+                btnLogin.Text = locked ? "TÀI KHOẢN TẠM KHÓA" : "VUI LÒNG CHỜ...";
+            }
+            else
+            {
+                btnLogin.BackColor = AccentGold;
+                btnLogin.ForeColor = TextDark;
+                btnLogin.FlatAppearance.BorderSize = 0;
+                btnLogin.FlatAppearance.BorderColor = AccentGold;
+                btnLogin.Cursor = Cursors.Hand;
+                btnLogin.Text = "ĐĂNG NHẬP";
+            }
+        }
+
+        private void RestoreLoginButtonIfNotBlocked()
+        {
+            if (IsDisposed || Disposing || btnLogin == null || btnLogin.IsDisposed) return;
+            if (!string.IsNullOrWhiteSpace(_cooldownKey) && _attempts.TryGetValue(_cooldownKey, out var st))
+            {
+                if (st.Locked) { SetLoginBlocked(true, locked: true); return; }
+                if (st.CooldownUntil.HasValue && st.CooldownUntil.Value > DateTime.Now)
+                {
+                    SetLoginBlocked(true);
+                    return;
+                }
+            }
+            SetLoginBlocked(false);
+        }
+
+        private async Task ApplyFailedAttemptAsync(string key, User? matchedUser)
+        {
+            var st = GetAttemptState(key);
+            st.FailCount++;
+
+            // >=13 lần sai (sau mốc 10 lần + thêm 3 lần) => khóa tạm tài khoản
+            if (st.FailCount >= 13)
+            {
+                st.Locked = true;
+                st.CooldownUntil = null;
+                if (matchedUser != null)
+                {
+                    try { await AuthService.LockUserTemporaryAsync(matchedUser.Id); } catch { /* best effort */ }
+                }
+                if (lblCooldown != null)
+                {
+                    lblCooldown.Text = "Tài khoản đã bị khóa tạm thời do nhập sai quá nhiều lần. Vui lòng liên hệ Quản trị viên.";
+                    lblCooldown.Visible = true;
+                }
+                SetLoginBlocked(true, locked: true);
+                return;
+            }
+
+            if (st.FailCount >= 10)
+            {
+                StartCooldown(key, TimeSpan.FromMinutes(30), "Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 30:00.");
+                return;
+            }
+
+            if (st.FailCount >= 5)
+            {
+                StartCooldown(key, TimeSpan.FromMinutes(5), "Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 05:00.");
+                return;
+            }
+
+            int remain = 5 - st.FailCount;
+            if (lblCooldown != null)
+            {
+                lblCooldown.Text = remain > 0
+                    ? $"Sai mật khẩu. Bạn còn {remain} lần thử trước khi phải chờ 5 phút."
+                    : string.Empty;
+                lblCooldown.Visible = remain > 0;
+            }
+        }
+
         private async void btnLogin_Click(object sender, EventArgs e)
         {
             string identifier = txtUsername.Text.Trim();
             string password = txtPassword.Text;
+            string key = NormalizeLoginKey(identifier);
+
+            if (identifier.Length <= 1)
+            {
+                MessageBox.Show("Tên đăng nhập phải dài hơn 1 ký tự.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtUsername.Focus();
+                return;
+            }
+            if (string.IsNullOrEmpty(password))
+            {
+                MessageBox.Show("Vui lòng nhập mật khẩu.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtPassword.Focus();
+                return;
+            }
+
+            _cooldownKey = key;
+            if (_attempts.TryGetValue(key, out var current))
+            {
+                if (current.Locked)
+                {
+                    if (lblCooldown != null)
+                    {
+                        lblCooldown.Text = "Tài khoản đã bị khóa tạm thời do nhập sai quá nhiều lần. Vui lòng liên hệ Quản trị viên.";
+                        lblCooldown.Visible = true;
+                    }
+                    SetLoginBlocked(true, locked: true);
+                    return;
+                }
+                if (current.CooldownUntil.HasValue && current.CooldownUntil.Value > DateTime.Now)
+                {
+                    UpdateCooldownLabel();
+                    return;
+                }
+            }
 
             btnLogin.Enabled = false;
-            UseWaitCursor = true;
+            this.UseWaitCursor = true;
             try
             {
                 var result = await AuthService.LoginAsync(identifier, password);
                 if (!result.Success || result.User == null)
                 {
+                    bool isCredentialFail = result.Message.Contains("không đúng", StringComparison.OrdinalIgnoreCase);
+                    if (isCredentialFail)
+                    {
+                        User? matched = null;
+                        try { matched = await AuthService.FindByIdentifierAsync(identifier); } catch { }
+                        await ApplyFailedAttemptAsync(key, matched);
+                    }
+
+                    if (_attempts.TryGetValue(key, out var stAfter) && (stAfter.Locked || (stAfter.CooldownUntil.HasValue && stAfter.CooldownUntil.Value > DateTime.Now)))
+                    {
+                        txtPassword.Clear();
+                        txtPassword.Focus();
+                        return;
+                    }
+
                     MessageBox.Show(result.Message, "Đăng nhập thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtPassword.Clear();
+                    txtPassword.Focus();
                     return;
                 }
 
-                var currentUser = result.User;
-
-                // Nếu bị đánh dấu bắt buộc đổi mật khẩu (Admin mặc định / Cơ thủ mới / Admin reset)
-                if (currentUser.MustChangePassword)
+                if (_attempts.TryGetValue(key, out var okSt))
                 {
-                    using var pwdDlg = new ChangePasswordForm(currentUser, isForced: true);
-                    if (pwdDlg.ShowDialog(this) != DialogResult.OK)
+                    okSt.FailCount = 0;
+                    okSt.CooldownUntil = null;
+                    okSt.Locked = false;
+                }
+                EndCooldown();
+
+                if (result.User.MustChangePassword)
+                {
+                    using (var frmChange = new ChangePasswordForm(result.User, isForced: true))
                     {
-                        MessageBox.Show(
-                            "Bạn cần đổi mật khẩu lần đầu để tiếp tục sử dụng hệ thống.",
-                            "Yêu cầu bảo mật", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        return;
+                        var dr = frmChange.ShowDialog(this);
+                        if (dr != DialogResult.OK)
+                        {
+                            MessageBox.Show(
+                                "Bạn cần đổi mật khẩu mới để tiếp tục sử dụng tài khoản.",
+                                "Yêu cầu đổi mật khẩu",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Information);
+                            txtPassword.Clear();
+                            txtPassword.Focus();
+                            return;
+                        }
                     }
                 }
 
-                AuthSession.Login(currentUser);
-
-                var mainForm = new MainForm(currentUser);
-                mainForm.FormClosed += (_, _) =>
-                {
-                    AuthSession.Logout();
-                    txtPassword.Clear();
-                    this.Show();
-                    txtUsername.Focus();
-                };
-
-                this.Hide();
-                mainForm.Show();
+                AuthSession.Login(result.User);
+                this.DialogResult = DialogResult.OK;
+                this.Close();
             }
             catch (Exception ex)
             {
@@ -510,8 +794,11 @@ namespace PoolTournament
             }
             finally
             {
-                UseWaitCursor = false;
-                btnLogin.Enabled = true;
+                if (!IsDisposed && !Disposing)
+                {
+                    this.UseWaitCursor = false;
+                    RestoreLoginButtonIfNotBlocked();
+                }
             }
         }
 

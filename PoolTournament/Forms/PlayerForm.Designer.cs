@@ -218,7 +218,7 @@ namespace PoolTournament
             splitContainer.Panel2.Controls.Add(gbTourDetail);
             splitContainer.Panel2.Controls.Add(pnlRightSpacer);
             splitContainer.Panel2.Controls.Add(gbTournaments);
-
+   
             pnlLeftSpacer.BackColor = BgMain;
             pnlLeftSpacer.Dock = DockStyle.Top;
             pnlLeftSpacer.Height = 12;

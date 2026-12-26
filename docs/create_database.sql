@@ -122,6 +122,9 @@ create table if not exists public.matches (
     status             text not null default 'pending',    -- pending | ongoing | completed
     scheduled_time     timestamptz,                        -- thời điểm bắt đầu dự kiến
     scheduled_end_time timestamptz,                        -- thời điểm kết thúc dự kiến
+    actual_start_time  timestamptz,                        -- thời điểm bắt đầu thực tế (giữ mốc đầu tiên)
+    actual_end_time    timestamptz,                        -- thời điểm kết thúc thực tế
+    referee_name       text,                               -- tên trọng tài ghi nhận khi gán bàn
     estimated_minutes  integer not null default 45,        -- thời lượng dự kiến (phút)
     constraint chk_matches_minutes check (estimated_minutes between 15 and 300),
     constraint chk_matches_status

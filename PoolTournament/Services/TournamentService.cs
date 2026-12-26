@@ -75,21 +75,23 @@ namespace PoolTournament.Services
     public record AutoScheduleResult(int Scheduled, int Skipped, List<ScheduleConflict> Conflicts);
     public record SuggestedSlot(DateTime StartLocal, int DurationMinutes, Guid TableId, string Reason);
     public record TableAvailability(Guid TableId, string TableName, bool Feasible, string Reason);
-    public record ScheduleRow(
+        public record ScheduleRow(
         MatchModel Match,
         string TournamentTitle,
         string Player1Name,
         string Player2Name,
         string TableName,
-        int RaceTo = 9)   // race theo loại bi của giải
+        string RefereeName,
+        int RaceTo = 9)
     {
         public string RoundDisplay => RoundCode.Display(Match.RoundName);
         public DateTime? StartLocal => Match.ScheduledTime.HasValue ? TournamentService.FromDbLocal(Match.ScheduledTime.Value) : null;
         public DateTime? EndLocal => Match.ScheduledEndTime.HasValue ? TournamentService.FromDbLocal(Match.ScheduledEndTime.Value) : null;
+        public DateTime? ActualStartLocal => Match.ActualStartTime.HasValue ? TournamentService.FromDbLocal(Match.ActualStartTime.Value) : null;
+        public DateTime? ActualEndLocal => Match.ActualEndTime.HasValue ? TournamentService.FromDbLocal(Match.ActualEndTime.Value) : null;
     }
 
-    // Cấu hình lịch thi đấu theo giải (Giai đoạn 2)
-    public record ScheduleConfig(
+public record ScheduleConfig(
         int DurationMinutes,
         int BreakMinutes,
         int MinRestMinutes,
@@ -335,12 +337,20 @@ namespace PoolTournament.Services
             // 1. Lưu kết quả (nếu chưa có thời gian thì suy từ thời điểm chốt trận)
             int dur = match.EstimatedMinutes >= MinMatchMinutes && match.EstimatedMinutes <= MaxMatchMinutes
                 ? match.EstimatedMinutes : DefaultMatchMinutes;
+            // Giữ mốc bắt đầu thực tế đầu tiên (kể cả khi đã giải phóng bàn giữa chừng),
+            // ghi nhận thời điểm kết thúc thực tế khi chốt tỉ số.
+            DateTime nowUtc = DateTime.UtcNow;
+            DateTime actualStartUtc = match.ActualStartTime.HasValue
+                ? ToDbUtc(match.ActualStartTime.Value)
+                : nowUtc;
             var q = Db.From<MatchModel>()
                 .Where(x => x.Id == matchId)
                 .Set(x => x.ScorePlayer1, score1)
                 .Set(x => x.ScorePlayer2, score2)
                 .Set(x => x.WinnerId, (Guid?)winner)
-                .Set(x => x.Status, MatchStatus.Completed);
+                .Set(x => x.Status, MatchStatus.Completed)
+                .Set(x => x.ActualStartTime, (DateTime?)actualStartUtc)
+                .Set(x => x.ActualEndTime, (DateTime?)nowUtc);
             if (!match.ScheduledTime.HasValue)
             {
                 var (startUtc, endUtc) = await LiveInferredSlotAsync(match, dur, startNow: false);
@@ -567,14 +577,31 @@ namespace PoolTournament.Services
             table.UpdatedAt = DateTime.UtcNow;
             await Db.From<TournamentTable>().Update(table);
 
-            // Nếu trận chưa có lịch (đi từ luồng Bàn đấu), gán thời gian bắt đầu thực tế
+            // Gán bàn/bắt đầu: giữ mốc bắt đầu thực tế đầu tiên (không reset khi đã từng giải phóng bàn giữa chừng).
             int dur = match.EstimatedMinutes >= MinMatchMinutes && match.EstimatedMinutes <= MaxMatchMinutes
                 ? match.EstimatedMinutes : DefaultMatchMinutes;
+            DateTime actualStartUtc = match.ActualStartTime.HasValue
+                ? ToDbUtc(match.ActualStartTime.Value)
+                : DateTime.UtcNow;
+            string? refereeName = null;
+            try
+            {
+                var refId = await TableRefereeService.GetAssignedRefereeIdAsync(tableId);
+                if (refId.HasValue)
+                {
+                    var u = await Db.From<User>().Where(x => x.Id == refId.Value.ToString()).Single();
+                    refereeName = u?.FullName;
+                }
+            }
+            catch { /* không chặn gán bàn nếu không đọc được trọng tài */ }
 #pragma warning disable CS8603
             var q = Db.From<MatchModel>()
                 .Where(x => x.Id == matchId)
                 .Set(x => x.TableId, (Guid?)tableId)
-                .Set(x => x.Status, MatchStatus.Ongoing);
+                .Set(x => x.Status, MatchStatus.Ongoing)
+                .Set(x => x.ActualStartTime, (DateTime?)actualStartUtc);
+            if (!string.IsNullOrWhiteSpace(refereeName))
+                q = q.Set(x => x.RefereeName, refereeName);
             if (!match.ScheduledTime.HasValue)
             {
                 var (startUtc, endUtc) = await LiveInferredSlotAsync(match, dur, startNow: true);
@@ -764,6 +791,7 @@ namespace PoolTournament.Services
                     P(m.Player1Id),
                     P(m.Player2Id),
                     Tn(m.TableId),
+                    m.RefereeName ?? "",
                     raceMap.TryGetValue(m.TournamentId, out var rc) ? rc : 9))
                 .ToList();
         }

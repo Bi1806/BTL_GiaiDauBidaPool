@@ -13,16 +13,20 @@ namespace PoolTournament
     public partial class RegisterForm : Form
     {
         // Bảng màu Modern Pool Club (Đồng bộ toàn app)
-        private static readonly Color BgFeltDark = Color.FromArgb(10, 28, 22);     // #0A1C16
-        private static readonly Color BgCard = Color.FromArgb(15, 39, 31);         // #0F271F
-        private static readonly Color BgInput = Color.FromArgb(8, 22, 17);         // #081611
-        private static readonly Color BorderFelt = Color.FromArgb(46, 98, 78);     // #2E624E
-        private static readonly Color AccentGold = Color.FromArgb(234, 179, 8);    // #EAB308
+        // Bảng màu Midnight Navy (đồng bộ ChangePasswordForm / Trang chủ)
+        private static readonly Color BgMain      = Color.FromArgb(9, 17, 38);
+        private static readonly Color BgCard      = Color.FromArgb(235, 15, 23, 42);
+        private static readonly Color BgInput     = Color.FromArgb(22, 34, 56);
+        private static readonly Color BgInputFocus= Color.FromArgb(28, 44, 72);
+        private static readonly Color BorderInput = Color.FromArgb(45, 66, 99);
+        private static readonly Color BorderCard  = Color.FromArgb(36, 59, 83);
+        private static readonly Color AccentGold  = Color.FromArgb(245, 197, 24);
         private static readonly Color AccentGoldHover = Color.FromArgb(250, 204, 21);
-        private static readonly Color AccentGoldPress = Color.FromArgb(202, 150, 6);
-        private static readonly Color TextIvory = Color.FromArgb(241, 245, 242);   // #F1F5F2
-        private static readonly Color TextMuted = Color.FromArgb(178, 204, 193);   // #B2CCC1
-        private static readonly Color TextDark = Color.FromArgb(14, 24, 20);
+        private static readonly Color AccentGoldPress = Color.FromArgb(202, 160, 10);
+        private static readonly Color AccentBlue  = Color.FromArgb(59, 130, 246);
+        private static readonly Color TextIvory   = Color.FromArgb(241, 245, 249);
+        private static readonly Color TextMuted   = Color.FromArgb(148, 163, 184);
+        private static readonly Color TextDark    = Color.FromArgb(15, 23, 42);
 
         private Panel pnlRegister = null!;
         private TextBox txtFullName = null!;
@@ -96,7 +100,7 @@ namespace PoolTournament
         private void SetupRegisterUI()
         {
             this.Text = "Pool Club • Đăng ký tài khoản";
-            this.BackColor = BgFeltDark;
+            this.BackColor = BgMain;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.Sizable;
             this.MaximizeBox = true;
@@ -109,7 +113,7 @@ namespace PoolTournament
 
             pnlRegister = new Panel
             {
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 BorderStyle = BorderStyle.None,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -128,7 +132,7 @@ namespace PoolTournament
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 ColumnCount = 1,
                 Location = new Point(38, 22),
                 Margin = new Padding(0)
@@ -146,7 +150,7 @@ namespace PoolTournament
             {
                 Text = "TẠO TÀI KHOẢN",
                 ForeColor = AccentGold,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 Font = new Font("Segoe UI", 18.5F, FontStyle.Bold),
                 AutoSize = true,
                 Dock = DockStyle.Fill,
@@ -159,7 +163,7 @@ namespace PoolTournament
             {
                 Text = "Đăng ký tài khoản để quản lý giải đấu",
                 ForeColor = TextMuted,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 Font = new Font("Segoe UI", 9.5F),
                 AutoSize = true,
                 Dock = DockStyle.Fill,
@@ -172,7 +176,7 @@ namespace PoolTournament
             {
                 Text = "THÔNG TIN TÀI KHOẢN",
                 ForeColor = AccentGold,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
@@ -182,10 +186,22 @@ namespace PoolTournament
 
             // 2. Các nhóm ô nhập liệu
             txtFullName = AddInputGroup(tlpCard, "Họ và tên", "👤", "Nhập họ và tên...", isPassword: false, bottomMargin: 9);
-            txtUsername = AddInputGroup(tlpCard, "Tên đăng nhập", "🆔", "Ít nhất 4 ký tự (chữ, số, _)", isPassword: false, bottomMargin: 9);
+            txtUsername = AddInputGroup(tlpCard, "Tên đăng nhập", "🆔", "Tên đăng nhập (> 1 ký tự)", isPassword: false, bottomMargin: 9);
             txtEmail = AddInputGroup(tlpCard, "Email", "✉", "example@gmail.com", isPassword: false, bottomMargin: 9);
-            txtPassword = AddInputGroup(tlpCard, "Mật khẩu", "🔒", "Ít nhất 6 ký tự (gồm chữ & số)", isPassword: true, bottomMargin: 9);
+            txtPassword = AddInputGroup(tlpCard, "Mật khẩu", "🔒", "Ít nhất 6 ký tự", isPassword: true, bottomMargin: 9);
             txtConfirmPassword = AddInputGroup(tlpCard, "Xác nhận mật khẩu", "🔒", "Nhập lại mật khẩu...", isPassword: true, bottomMargin: 15);
+
+            txtFullName.MaxLength = 100;
+            txtEmail.MaxLength = 254;
+            txtUsername.MaxLength = 50;
+            txtPassword.MaxLength = 64;
+            txtConfirmPassword.MaxLength = 64;
+
+            // Nhắc nhở ngay khi đạt giới hạn ký tự (kể cả chưa bấm nút)
+            AttachMaxLengthHint(txtFullName, "Họ và tên");
+            AttachMaxLengthHint(txtUsername, "Tên đăng nhập");
+            AttachMaxLengthHint(txtPassword, "Mật khẩu");
+            AttachMaxLengthHint(txtConfirmPassword, "Xác nhận mật khẩu");
 
             // 3. Nút Đăng ký (bo góc 10px + hover/click)
             btnRegister = new Button
@@ -204,7 +220,7 @@ namespace PoolTournament
             btnRegister.FlatAppearance.BorderSize = 0;
             btnRegister.FlatAppearance.MouseOverBackColor = AccentGoldHover;
             btnRegister.FlatAppearance.MouseDownBackColor = AccentGoldPress;
-            btnRegister.SizeChanged += (s, e) => ApplyRoundedRegion(btnRegister, 10);
+            btnRegister.SizeChanged += (s, e) => ApplyRoundedRegion(btnRegister, 8);
             btnRegister.Click += btnRegister_Click;
             AddRow(tlpCard, btnRegister);
 
@@ -215,7 +231,7 @@ namespace PoolTournament
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Anchor = AnchorStyles.None,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 9.5F),
                 FlatStyle = FlatStyle.Flat,
@@ -224,7 +240,7 @@ namespace PoolTournament
                 Margin = new Padding(0)
             };
             btnBack.FlatAppearance.BorderSize = 0;
-            btnBack.FlatAppearance.MouseOverBackColor = BgCard;
+            btnBack.FlatAppearance.MouseOverBackColor = Color.FromArgb(15, 23, 42);
             btnBack.FlatAppearance.MouseDownBackColor = BgCard;
             btnBack.MouseEnter += (s, e) => btnBack.ForeColor = AccentGold;
             btnBack.MouseLeave += (s, e) => btnBack.ForeColor = TextMuted;
@@ -237,7 +253,7 @@ namespace PoolTournament
             this.Controls.Add(pnlRegister);
 
             ApplyRoundedRegion(pnlRegister, 16);
-            ApplyRoundedRegion(btnRegister, 10);
+            ApplyRoundedRegion(btnRegister, 8);
 
             this.AcceptButton = btnRegister;
             this.CancelButton = btnBack;
@@ -258,7 +274,7 @@ namespace PoolTournament
             var rect = new Rectangle(0, 0, pnlRegister.Width - 1, pnlRegister.Height - 1);
 
             using (var borderPath = CreateRoundedPath(rect, 16))
-            using (var borderPen = new Pen(Color.FromArgb(115, 234, 179, 8), 1.4f))
+            using (var borderPen = new Pen(BorderCard, 1.4f))
             {
                 e.Graphics.DrawPath(borderPen, borderPath);
             }
@@ -308,7 +324,7 @@ namespace PoolTournament
                     SizeMode = PictureBoxSizeMode.Zoom,
                     Size = new Size(68, 68),
                     Anchor = AnchorStyles.None,
-                    BackColor = BgCard,
+                    BackColor = Color.FromArgb(15, 23, 42),
                     Margin = new Padding(0, 0, 0, 8)
                 };
                 using (Image temp = Image.FromFile(path))
@@ -326,7 +342,7 @@ namespace PoolTournament
             {
                 Text = labelText,
                 ForeColor = TextIvory,
-                BackColor = BgCard,
+                BackColor = Color.FromArgb(15, 23, 42),
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
@@ -362,7 +378,7 @@ namespace PoolTournament
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var r = new Rectangle(0, 0, container.Width - 1, container.Height - 1);
                 using var path = CreateRoundedPath(r, 8);
-                using var pen = new Pen(isFocused ? AccentGold : BorderFelt, isFocused ? 1.8f : 1.1f);
+                using var pen = new Pen(isFocused ? AccentBlue : BorderInput, isFocused ? 1.8f : 1.1f);
                 e.Graphics.DrawPath(pen, path);
             };
 
@@ -422,7 +438,7 @@ namespace PoolTournament
                     TabStop = false
                 };
                 btnToggle.FlatAppearance.BorderSize = 0;
-                btnToggle.FlatAppearance.MouseOverBackColor = BgCard;
+                btnToggle.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 45, 74);
                 btnToggle.Click += (s, e) =>
                 {
                     if (txt.UseSystemPasswordChar)
@@ -447,11 +463,19 @@ namespace PoolTournament
             txt.Enter += (s, e) =>
             {
                 isFocused = true;
+                innerPanel.BackColor = BgInputFocus;
+                txt.BackColor = BgInputFocus;
+                icon.BackColor = BgInputFocus;
+                foreach (Control c in innerPanel.Controls) if (c is Button b) b.BackColor = BgInputFocus;
                 container.Invalidate();
             };
             txt.Leave += (s, e) =>
             {
                 isFocused = false;
+                innerPanel.BackColor = BgInput;
+                txt.BackColor = BgInput;
+                icon.BackColor = BgInput;
+                foreach (Control c in innerPanel.Controls) if (c is Button b) b.BackColor = BgInput;
                 container.Invalidate();
             };
 
@@ -462,6 +486,44 @@ namespace PoolTournament
         // ==========================================
         // XỬ LÝ ĐĂNG KÝ VỚI SUPABASE
         // ==========================================
+
+        private void AttachMaxLengthHint(TextBox tb, string fieldName)
+        {
+            bool warned = false;
+            void Warn()
+            {
+                if (warned) return;
+                warned = true;
+                MessageBox.Show($"{fieldName} chỉ được nhập tối đa {tb.MaxLength} ký tự.", "Giới hạn ký tự",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // reset after a moment so future over-limit attempts can warn again
+                var t = new System.Windows.Forms.Timer { Interval = 1500 };
+                t.Tick += (_, _) => { warned = false; t.Stop(); t.Dispose(); };
+                t.Start();
+            }
+
+            tb.TextChanged += (_, _) =>
+            {
+                // Khi paste vượt quá MaxLength, WinForms sẽ tự cắt - nhắc người dùng.
+                if (tb.MaxLength > 0 && tb.TextLength == tb.MaxLength)
+                {
+                    // nhẹ nhàng: chỉ đổi nền để báo đã chạm giới hạn
+                    tb.BackColor = BgInputFocus;
+                }
+            };
+
+            tb.KeyPress += (_, e) =>
+            {
+                if (tb.MaxLength <= 0) return;
+                if (char.IsControl(e.KeyChar)) return;
+                if (tb.SelectionLength > 0) return; // cho phép gõ thay thế vùng chọn
+                if (tb.TextLength >= tb.MaxLength)
+                {
+                    e.Handled = true;
+                    Warn();
+                }
+            };
+        }
         private async void btnRegister_Click(object sender, EventArgs e)
         {
             string fullName = txtFullName.Text.Trim();
@@ -474,6 +536,21 @@ namespace PoolTournament
                 string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
             {
                 MessageBox.Show("Vui lòng nhập đầy đủ thông tin!", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (username.Trim().Length <= 1)
+            {
+                MessageBox.Show("Tên đăng nhập phải dài hơn 1 ký tự.", "Thông tin không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtUsername.Focus();
+                return;
+            }
+
+            if (!System.Text.RegularExpressions.Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
+            {
+                MessageBox.Show("Định dạng email không hợp lệ! Ví dụ: example@gmail.com", "Thông tin không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
+                txtEmail.SelectAll();
                 return;
             }
 
