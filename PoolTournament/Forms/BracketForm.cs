@@ -19,7 +19,7 @@ namespace PoolTournament.Forms
         private readonly ComboBox _cbo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340, FlatStyle = FlatStyle.Flat };
         private readonly BracketPanel _bracket = new() { Dock = DockStyle.Fill };
         private readonly Label _lblInfo = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-        private readonly Button _btnReload, _btnAuto, _btnDraw, _btnSchedule;
+        private readonly Button _btnReload, _btnAuto, _btnDraw, _btnSchedule, _btnAi;
         private readonly TableLayoutPanel _root = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
 
         private TournamentModel? _tournament;
@@ -61,7 +61,9 @@ namespace PoolTournament.Forms
             _btnAuto = MakeButton("🎱  Xếp bàn tự động", 170);
             _btnDraw = MakeButton("🎲  Bốc thăm", 130);
             _btnSchedule = MakeButton("📅  Lịch thi đấu", 140);
-            bar.Controls.AddRange(new Control[] { _cbo, _btnReload, _btnAuto, _btnDraw, _btnSchedule });
+            _btnAi = MakeButton("🤖  AI Phân tích", 150);
+            _btnAi.BackColor = Color.FromArgb(58, 44, 18);
+            bar.Controls.AddRange(new Control[] { _cbo, _btnReload, _btnAuto, _btnDraw, _btnSchedule, _btnAi });
 
             _root.Padding = new Padding(20, 12, 20, 12);
             _root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -98,6 +100,7 @@ namespace PoolTournament.Forms
             {
                 if (_tournament != null && TopLevelControl is MainForm main) main.OpenSchedule(_tournament.Id);
             };
+            _btnAi.Click += (s, e) => OpenAiAnalysis(null);
             _bracket.MatchClicked += OpenMatch;
 
             Load += async (s, e) =>
@@ -121,6 +124,7 @@ namespace PoolTournament.Forms
             _btnDraw.Visible = !TopLevel && AuthSession.CanManageDraw;
             _btnSchedule.Visible = !TopLevel && AuthSession.CanViewSchedule;
         }
+
         private static Button MakeButton(string text, int width)
         {
             var b = new Button
@@ -199,6 +203,8 @@ namespace PoolTournament.Forms
 
             _btnAuto.Enabled = knockout.Count > 0 && _tournament?.Status == TournamentStatus.Ongoing;
             _btnDraw.Enabled = _btnSchedule.Enabled = _tournament != null;
+            _btnAi.Enabled = _tournament != null &&
+                _matches.Any(m => !TournamentService.IsBye(m) && m.Player1Id.HasValue && m.Player2Id.HasValue);
 
             if (_tournament == null)
                 _lblInfo.Text = "Chưa có giải đấu nào.";
@@ -212,23 +218,53 @@ namespace PoolTournament.Forms
             {
                 var real = knockout.Where(m => !TournamentService.IsBye(m)).ToList();
                 _lblInfo.Text = AuthSession.CanUpdateMatchScore
-    ? $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  Bấm vào một trận để gán bàn hoặc nhập tỉ số."
-    : $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  Chế độ chỉ xem ({AuthSession.RoleDisplayName}).";
+                    ? $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  Bấm vào một trận để gán bàn hoặc nhập tỉ số."
+                    : $"Đã xong {real.Count(m => m.Status == MatchStatus.Completed)}/{real.Count} trận  ·  Chế độ chỉ xem ({AuthSession.RoleDisplayName}).";
             }
         }
 
-        // Hộp thoại thao tác cho đúng một trận (tái sử dụng MatchBoard)
+        private void OpenAiAnalysis(Guid? initialMatchId)
+        {
+            if (_tournament == null) return;
+            bool hasAny = _matches.Any(m => !TournamentService.IsBye(m) && m.Player1Id.HasValue && m.Player2Id.HasValue);
+            if (!hasAny)
+            {
+                MessageBox.Show("Chưa có trận đấu nào đủ 2 cơ thủ để phân tích.", "Thông báo",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var dlg = new MatchAiAnalysisDialog(_tournament, _matches, _players, initialMatchId);
+            dlg.ShowDialog(this.FindForm() ?? this);
+        }
+
+        // Hộp thoại thao tác cho đúng một trận (tái sử dụng MatchBoard + nút AI Phân tích)
+        // Hộp thoại thao tác cho đúng một trận (MatchBoard + thanh tỉ lệ cơ bản + nút AI chuyên sâu)
         private async void OpenMatch(MatchModel match)
         {
             if (_tournament == null || TournamentService.IsBye(match)) return;
-            if (!AuthSession.CanUpdateMatchScore) return;
+
+            bool hasBothPlayers = match.Player1Id.HasValue && match.Player2Id.HasValue;
+            bool canAnalyze = hasBothPlayers &&
+                              (match.Status == MatchStatus.Pending || match.Status == MatchStatus.Ongoing);
+
+            // Chế độ chỉ xem: chỉ mở AI cho trận chưa đấu hoặc đang đấu
+            if (!AuthSession.CanUpdateMatchScore)
+            {
+                if (canAnalyze) OpenAiAnalysis(match.Id);
+                else if (hasBothPlayers)
+                    MessageBox.Show(this, "Trận đấu đã kết thúc — chỉ phân tích trận chưa đấu hoặc đang đấu.",
+                        "Không khả dụng", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
             bool wasCompleted = _tournament.Status == TournamentStatus.Completed;
 
             using var dlg = new Form
             {
                 Text = $"{RoundCode.Display(match.RoundName)} · Trận #{match.MatchNumber}",
                 StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(860, 200),
+                ClientSize = new Size(860, canAnalyze ? 328 : (hasBothPlayers ? 248 : 200)),
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
                 MinimizeBox = false,
@@ -257,8 +293,181 @@ namespace PoolTournament.Forms
 
             var board = new MatchBoard(
                 (matchId, tableId) => Run(() => TournamentService.AssignTableAsync(matchId, tableId)),
-                (matchId, s1, s2) => Run(() => TournamentService.UpdateMatchResultAsync(matchId, s1, s2)));
+                (matchId, s1, s2) => Run(async () =>
+                {
+                    await TournamentService.UpdateMatchResultAsync(matchId, s1, s2);
+                    MatchAiAnalyzerService.InvalidateCache();
+                }));
+            board.Dock = DockStyle.Fill;
+
+            // Fill thêm trước, Bottom thêm sau để không bị đè
             dlg.Controls.Add(board);
+
+            using var previewCts = new CancellationTokenSource();
+            dlg.FormClosing += (_, _) => previewCts.Cancel();
+
+            if (canAnalyze)
+            {
+                QuickWinPreview? preview = null;
+                bool loadFailed = false;
+
+                var probStrip = new BufferedPanel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = 76,
+                    BackColor = Color.FromArgb(12, 26, 58),
+                    Cursor = Cursors.Hand
+                };
+
+                probStrip.Paint += (_, e) =>
+                {
+                    var g = e.Graphics;
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    int w = probStrip.Width;
+                    int h = probStrip.Height;
+                    const int padX = 16;
+
+                    using var borderPen = new Pen(Color.FromArgb(40, 68, 126));
+                    g.DrawLine(borderPen, 0, 0, w, 0);
+                    g.DrawLine(borderPen, 0, h - 1, w, h - 1);
+
+                    using var fontName = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
+                    using var fontSub = new Font("Segoe UI", 8.3f);
+                    using var fontMid = new Font("Segoe UI Semibold", 8f, FontStyle.Bold);
+
+                    var blueColor = Color.FromArgb(96, 165, 250);
+                    var redColor = Color.FromArgb(248, 113, 113);
+
+                    if (preview == null)
+                    {
+                        string msg = loadFailed
+                            ? "Không tính được tỉ lệ cơ bản — bấm AI Phân tích kèo để thử lại."
+                            : "⏳  Đang tính tỉ lệ chiến thắng cơ bản...";
+                        TextRenderer.DrawText(g, msg, fontSub,
+                            new Rectangle(padX, 0, w - padX * 2, h),
+                            loadFailed ? redColor : UiPaint.Gold,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                        return;
+                    }
+
+                    // Hàng 1: tên + % hai bên, nhãn ở giữa
+                    string leftTxt = $"{preview.Player1Name}   {preview.Player1WinPct:0.0}%";
+                    string rightTxt = $"{preview.Player2WinPct:0.0}%   {preview.Player2Name}";
+                    string midTxt = $"TỈ LỆ CƠ BẢN · CHẠM {preview.RaceTo}";
+
+                    int midW = 200;
+                    int sideW = Math.Max(80, (w - padX * 2 - midW) / 2);
+
+                    TextRenderer.DrawText(g, leftTxt, fontName,
+                        new Rectangle(padX, 9, sideW, 22), blueColor,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                    TextRenderer.DrawText(g, midTxt, fontMid,
+                        new Rectangle((w - midW) / 2, 10, midW, 20), UiPaint.Gold,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                    TextRenderer.DrawText(g, rightTxt, fontName,
+                        new Rectangle(w - padX - sideW, 9, sideW, 22), redColor,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                    // Hàng 2: thanh tỉ lệ xanh vs đỏ
+                    int barY = 34;
+                    int barH = 12;
+                    int barW = Math.Max(40, w - padX * 2);
+                    double ratio = Math.Clamp(preview.Player1WinPct / 100.0, 0.03, 0.97);
+                    int blueW = (int)Math.Round(barW * ratio);
+
+                    using (var blueBrush = new SolidBrush(Color.FromArgb(46, 134, 255)))
+                        g.FillRectangle(blueBrush, padX, barY, blueW, barH);
+                    using (var redBrush = new SolidBrush(Color.FromArgb(232, 65, 78)))
+                        g.FillRectangle(redBrush, padX + blueW, barY, barW - blueW, barH);
+                    using (var midPen = new Pen(Color.FromArgb(180, 255, 255, 255), 1f))
+                        g.DrawLine(midPen, padX + barW / 2, barY - 2, padX + barW / 2, barY + barH + 2);
+
+                    // Hàng 3: thông số ngắn & gợi ý bấm AI chuyên sâu
+                    string hintTxt = "Bấm để xem Elo & AI phân tích chuyên sâu →";
+                    var hintFlags = TextFormatFlags.Right | TextFormatFlags.VerticalCenter
+                                  | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                    int hintW = TextRenderer.MeasureText(g, hintTxt, fontSub, Size.Empty, hintFlags).Width + 8;
+                    int leftBriefW = Math.Max(40, barW - hintW - 12);
+
+                    string brief = $"{preview.Player1Brief}  ·  Hill-Hill {preview.HillHillPct:0.0}%  ·  {preview.H2HBrief}  ·  {preview.Player2Brief}";
+                    TextRenderer.DrawText(g, brief, fontSub,
+                        new Rectangle(padX, 51, leftBriefW, 20), UiPaint.TextMuted,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                        | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                    TextRenderer.DrawText(g, hintTxt, fontSub,
+                        new Rectangle(w - padX - hintW, 51, hintW, 20), UiPaint.Gold,
+                        hintFlags);
+                };
+
+                probStrip.Click += (_, _) => OpenAiAnalysis(match.Id);
+
+                var footer = new Panel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = 48,
+                    BackColor = UiPaint.Bg,
+                    Padding = new Padding(12, 7, 12, 7)
+                };
+                var btnAiMatch = MakeButton("🤖  AI Phân tích kèo && tỉ lệ Hill-Hill", 270);
+                btnAiMatch.BackColor = Color.FromArgb(58, 44, 18);
+                btnAiMatch.Dock = DockStyle.Right;
+                btnAiMatch.Click += (_, _) => OpenAiAnalysis(match.Id);
+                footer.Controls.Add(btnAiMatch);
+
+                dlg.Controls.Add(probStrip);
+                dlg.Controls.Add(footer);
+
+                var curTour = _tournament;
+                var curPlayers = _players;
+                dlg.Shown += async (_, _) =>
+                {
+                    try
+                    {
+                        var res = await MatchAiAnalyzerService.ComputeQuickPreviewAsync(
+                            curTour, match, curPlayers, previewCts.Token);
+                        if (dlg.IsDisposed || previewCts.IsCancellationRequested) return;
+                        preview = res;
+                        probStrip.Invalidate();
+                    }
+                    catch (OperationCanceledException) { }
+                    catch
+                    {
+                        if (dlg.IsDisposed || previewCts.IsCancellationRequested) return;
+                        loadFailed = true;
+                        probStrip.Invalidate();
+                    }
+                };
+            }
+            else if (hasBothPlayers)
+            {
+                var footer = new Panel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = 48,
+                    BackColor = UiPaint.Bg,
+                    Padding = new Padding(12, 7, 12, 7)
+                };
+                var lblClosed = new Label
+                {
+                    Text = "Trận đã kết thúc — AI chỉ phân tích trận chưa đấu hoặc đang đấu.",
+                    Dock = DockStyle.Fill,
+                    ForeColor = UiPaint.TextMuted,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Italic),
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+                var btnDisabled = MakeButton("🤖  Chỉ phân tích trận mới", 230);
+                btnDisabled.Enabled = false;
+                btnDisabled.BackColor = Color.FromArgb(38, 42, 54);
+                btnDisabled.ForeColor = UiPaint.TextMuted;
+                btnDisabled.Dock = DockStyle.Right;
+                footer.Controls.Add(lblClosed);
+                footer.Controls.Add(btnDisabled);
+                dlg.Controls.Add(footer);
+            }
+
             board.SetData(new List<MatchModel> { match }, _players, new Dictionary<Guid, string>(), _tables,
                 _tournament.Status == TournamentStatus.Ongoing,
                 TournamentService.RaceFor(_tournament));
