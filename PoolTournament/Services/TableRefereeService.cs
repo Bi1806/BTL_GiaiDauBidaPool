@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -328,6 +328,8 @@ namespace PoolTournament.Services
                 throw new InvalidOperationException(
                     "Trọng tài này vừa được phân công vào bàn khác. Vui lòng tải lại và chọn lại!", ex);
             }
+
+            await SyncMatchRefereeNameAsync(tableId, refereeId);
         }
 
         public static async Task ClearRefereeAsync(Guid tableId)
@@ -338,6 +340,34 @@ namespace PoolTournament.Services
                 .Where(x => x.Id == tableId)
                 .Set(x => x.AssignedRefereeId, emptyRef)
                 .Update();
+
+            await SyncMatchRefereeNameAsync(tableId, null);
+        }
+
+        // Đồng bộ tên trọng tài sang trận đang gắn với bàn (để trang Lịch thi đấu hiển thị)
+        private static async Task SyncMatchRefereeNameAsync(Guid tableId, Guid? refereeId)
+        {
+            var table = await Db.From<TournamentTable>()
+                .Where(x => x.Id == tableId)
+                .Single();
+            if (table?.CurrentMatchId == null) return;   // bàn chưa có trận
+            Guid matchId = table.CurrentMatchId.Value;
+
+            string? refereeName = null;
+            if (refereeId.HasValue)
+            {
+                var users = await AuthService.GetAllUsersAsync();
+                var u = users.FirstOrDefault(x => Guid.TryParse(x.Id, out var id) && id == refereeId.Value);
+                refereeName = string.IsNullOrWhiteSpace(u?.FullName) ? u?.Username : u.FullName.Trim();
+            }
+
+#pragma warning disable CS8603
+            await Db.From<MatchModel>()
+                .Where(x => x.Id == matchId)
+                .Where(x => x.Status != MatchStatus.Completed)   // giữ nguyên trận đã xong
+                .Set(x => x.RefereeName, refereeName)
+                .Update();
+#pragma warning restore CS8603
         }
 
         public static async Task<bool> ReleaseRefereeIfTableFreeAsync(Guid tableId)
