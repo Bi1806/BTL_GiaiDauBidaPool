@@ -168,10 +168,19 @@ namespace PoolTournament.Services
                 .Where(m => m.Status == MatchStatus.Pending)
                 .Get();
 
+            var occupiedMatchIds = (await Db.From<TournamentTable>()
+                    .Where(t => t.Status == TableStatus.InUse)
+                    .Get())
+                .Models
+                .Where(t => t.CurrentMatchId.HasValue)
+                .Select(t => t.CurrentMatchId!.Value)
+                .ToHashSet();
+
             var candidates = matchRes.Models
                 .Where(m => ongoingTours.ContainsKey(m.TournamentId)
                             && m.Player1Id.HasValue
-                            && m.Player2Id.HasValue)
+                            && m.Player2Id.HasValue
+                            && !occupiedMatchIds.Contains(m.Id))
                 .OrderBy(m => ongoingTours[m.TournamentId])
                 .ThenBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
                 .ThenBy(m => m.MatchNumber)

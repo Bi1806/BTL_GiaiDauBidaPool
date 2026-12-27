@@ -572,45 +572,65 @@ public record ScheduleConfig(
             if (match.TableId.HasValue && !sameTable)
                 await ReleaseTableAsync(match.TableId.Value);
 
+            Guid? previousMatchId = table.CurrentMatchId;
+            string previousStatus = table.Status;
+            DateTime previousUpdatedAt = table.UpdatedAt;
+
             table.Status = TableStatus.InUse;
             table.CurrentMatchId = matchId;
             table.UpdatedAt = DateTime.UtcNow;
             await Db.From<TournamentTable>().Update(table);
 
-            // Gán bàn/bắt đầu: giữ mốc bắt đầu thực tế đầu tiên (không reset khi đã từng giải phóng bàn giữa chừng).
-            int dur = match.EstimatedMinutes >= MinMatchMinutes && match.EstimatedMinutes <= MaxMatchMinutes
-                ? match.EstimatedMinutes : DefaultMatchMinutes;
-            DateTime actualStartUtc = match.ActualStartTime.HasValue
-                ? ToDbUtc(match.ActualStartTime.Value)
-                : DateTime.UtcNow;
-            string? refereeName = null;
             try
             {
-                var refId = await TableRefereeService.GetAssignedRefereeIdAsync(tableId);
-                if (refId.HasValue)
+                // Gán bàn/bắt đầu: giữ mốc bắt đầu thực tế đầu tiên (không reset khi đã từng giải phóng bàn giữa chừng).
+                int dur = match.EstimatedMinutes >= MinMatchMinutes && match.EstimatedMinutes <= MaxMatchMinutes
+                    ? match.EstimatedMinutes : DefaultMatchMinutes;
+                DateTime actualStartUtc = match.ActualStartTime.HasValue
+                    ? ToDbUtc(match.ActualStartTime.Value)
+                    : DateTime.UtcNow;
+                string? refereeName = null;
+                try
                 {
-                    var u = await Db.From<User>().Where(x => x.Id == refId.Value.ToString()).Single();
-                    refereeName = u?.FullName;
+                    var refId = await TableRefereeService.GetAssignedRefereeIdAsync(tableId);
+                    if (refId.HasValue)
+                    {
+                        var u = await Db.From<User>().Where(x => x.Id == refId.Value.ToString()).Single();
+                        refereeName = u?.FullName;
+                    }
                 }
-            }
-            catch { /* không chặn gán bàn nếu không đọc được trọng tài */ }
+                catch { /* không chặn gán bàn nếu không đọc được trọng tài */ }
 #pragma warning disable CS8603
-            var q = Db.From<MatchModel>()
-                .Where(x => x.Id == matchId)
-                .Set(x => x.TableId, (Guid?)tableId)
-                .Set(x => x.Status, MatchStatus.Ongoing)
-                .Set(x => x.ActualStartTime, (DateTime?)actualStartUtc);
-            if (!string.IsNullOrWhiteSpace(refereeName))
-                q = q.Set(x => x.RefereeName, refereeName);
-            if (!match.ScheduledTime.HasValue)
-            {
-                var (startUtc, endUtc) = await LiveInferredSlotAsync(match, dur, startNow: true);
-                q = q.Set(x => x.ScheduledTime, (DateTime?)startUtc)
-                     .Set(x => x.ScheduledEndTime, (DateTime?)endUtc)
-                     .Set(x => x.EstimatedMinutes, dur);
-            }
-            await q.Update();
+                var q = Db.From<MatchModel>()
+                    .Where(x => x.Id == matchId)
+                    .Set(x => x.TableId, (Guid?)tableId)
+                    .Set(x => x.Status, MatchStatus.Ongoing)
+                    .Set(x => x.ActualStartTime, (DateTime?)actualStartUtc);
+                if (!string.IsNullOrWhiteSpace(refereeName))
+                    q = q.Set(x => x.RefereeName, refereeName);
+                if (!match.ScheduledTime.HasValue)
+                {
+                    var (startUtc, endUtc) = await LiveInferredSlotAsync(match, dur, startNow: true);
+                    q = q.Set(x => x.ScheduledTime, (DateTime?)startUtc)
+                         .Set(x => x.ScheduledEndTime, (DateTime?)endUtc)
+                         .Set(x => x.EstimatedMinutes, dur);
+                }
+                await q.Update();
 #pragma warning restore CS8603
+            }
+            catch
+            {
+                // Bù trừ: tránh để bàn "in_use/current_match_id" còn trận thì chưa ongoing/table_id (gán nửa chừng).
+                try
+                {
+                    table.Status = previousStatus;
+                    table.CurrentMatchId = previousMatchId;
+                    table.UpdatedAt = previousUpdatedAt;
+                    await Db.From<TournamentTable>().Update(table);
+                }
+                catch { /* giữ lỗi gốc */ }
+                throw;
+            }
         }
 
         public static async Task ReleaseTableAsync(Guid tableId)
