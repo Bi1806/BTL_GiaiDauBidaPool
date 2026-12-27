@@ -1,4 +1,4 @@
-using PoolTournament.Models;
+﻿using PoolTournament.Models;
 using PoolTournament.Services;
 
 namespace PoolTournament.Forms
@@ -426,7 +426,7 @@ namespace PoolTournament.Forms
         {
             try
             {
-                _options = await TableService.GetPendingMatchesForAssignAsync();
+                _options = await TableService.GetPendingMatchesForAssignAsync(_table.Id);
                 _lstMatches.Items.Clear();
                 foreach (var opt in _options)
                     _lstMatches.Items.Add(opt.DisplayText);
@@ -438,7 +438,7 @@ namespace PoolTournament.Forms
                 }
                 else
                 {
-                    _lblHint.Text = $"Tìm thấy {_options.Count} trận đang chờ. Chọn 1 trận để bắt đầu:";
+                    _lblHint.Text = $"Tìm thấy {_options.Count} trận đang chờ. Ưu tiên: (1) đã xếp cho bàn này & có giờ dự kiến, (2) đã có giờ dự kiến, (3) đủ điều kiện còn lại. Chọn 1 trận để bắt đầu:";
                     _lstMatches.SelectedIndex = 0;
                     _btnAssign.Enabled = true;
                 }
@@ -460,11 +460,41 @@ namespace PoolTournament.Forms
                 return;
             }
 
+            var selected = _options[idx];
+
+            // Cảnh báo nếu gán ngay bây giờ sẽ lấn giờ dự kiến của trận kế tiếp trên chính bàn này.
+            DateTime now = DateTime.Now;
+            int dur = (selected.EstimatedMinutes >= 15 && selected.EstimatedMinutes <= 300)
+                ? selected.EstimatedMinutes
+                : TournamentService.DefaultMatchMinutes;
+            DateTime endIfStartNow = now.AddMinutes(dur);
+            var nextOnThisTable = _options
+                .Where(x => x.MatchId != selected.MatchId
+                            && x.TableId == _table.Id
+                            && x.ScheduledTimeLocal.HasValue
+                            && x.ScheduledTimeLocal.Value >= now)
+                .OrderBy(x => x.ScheduledTimeLocal!.Value)
+                .FirstOrDefault();
+            if (nextOnThisTable != null && endIfStartNow > nextOnThisTable.ScheduledTimeLocal!.Value)
+            {
+                var dr = MessageBox.Show(
+                    $"Nếu gán trận này lúc {now:HH:mm dd/MM}, dự kiến kết thúc khoảng {endIfStartNow:HH:mm dd/MM} (≈ {dur} phút), " +
+                    $"sẽ lấn/đi quá giờ dự kiến bắt đầu trận tiếp theo trên {_table.TableName}:\n\n" +
+                    $"  • {nextOnThisTable.RoundDisplay} - Trận #{nextOnThisTable.MatchNumber}: {nextOnThisTable.Player1Name} vs {nextOnThisTable.Player2Name}\n" +
+                    $"  • Dự kiến bắt đầu: {nextOnThisTable.ScheduledTimeLocal:HH:mm dd/MM/yyyy}\n\n" +
+                    "Bạn vẫn muốn gán bàn cho trận đã chọn không?",
+                    "Cảnh báo lấn lịch bàn",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2);
+                if (dr != DialogResult.Yes) return;
+            }
+
             _busy = true;
             _btnAssign.Enabled = false;
             try
             {
-                await TournamentService.AssignTableAsync(_options[idx].MatchId, _table.Id);
+                await TournamentService.AssignTableAsync(selected.MatchId, _table.Id);
                 DialogResult = DialogResult.OK;
             }
             catch (Exception ex)

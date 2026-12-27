@@ -1,4 +1,4 @@
-using PoolTournament.Models;
+﻿using PoolTournament.Models;
 
 namespace PoolTournament.Services
 {
@@ -33,14 +33,29 @@ namespace PoolTournament.Services
 
     public record PendingMatchOption(
         Guid MatchId,
+        Guid TournamentId,
         string TournamentTitle,
         string RoundDisplay,
+        string RoundName,
         int MatchNumber,
         string Player1Name,
-        string Player2Name)
+        string Player2Name,
+        Guid? TableId,
+        DateTime? ScheduledTimeUtc,
+        int EstimatedMinutes)
     {
-        public string DisplayText =>
-            $"[{TournamentTitle}] {RoundDisplay} - Trận #{MatchNumber}: {Player1Name} vs {Player2Name}";
+        public DateTime? ScheduledTimeLocal => ScheduledTimeUtc.HasValue
+            ? TournamentService.FromDbLocal(ScheduledTimeUtc.Value)
+            : null;
+
+        public string DisplayText
+        {
+            get
+            {
+                string time = ScheduledTimeLocal.HasValue ? $" | Dự kiến: {ScheduledTimeLocal:dd/MM HH:mm}" : "";
+                return $"[{TournamentTitle}] {RoundDisplay} - Trận #{MatchNumber}: {Player1Name} vs {Player2Name}{time}";
+            }
+        }
     }
 
     // ==========================================
@@ -156,7 +171,7 @@ namespace PoolTournament.Services
             return result;
         }
 
-        public static async Task<List<PendingMatchOption>> GetPendingMatchesForAssignAsync()
+        public static async Task<List<PendingMatchOption>> GetPendingMatchesForAssignAsync(Guid? forTableId = null)
         {
             var tourRes = await Db.From<TournamentModel>()
                 .Where(t => t.Status == TournamentStatus.Ongoing)
@@ -181,9 +196,6 @@ namespace PoolTournament.Services
                             && m.Player1Id.HasValue
                             && m.Player2Id.HasValue
                             && !occupiedMatchIds.Contains(m.Id))
-                .OrderBy(m => ongoingTours[m.TournamentId])
-                .ThenBy(m => m.RoundName == RoundCode.Group ? 0 : 1)
-                .ThenBy(m => m.MatchNumber)
                 .ToList();
 
             if (candidates.Count == 0) return new List<PendingMatchOption>();
@@ -191,14 +203,44 @@ namespace PoolTournament.Services
             var playerRes = await Db.From<PlayerModel>().Get();
             var players = playerRes.Models.ToDictionary(p => p.Id, p => p.FullName ?? "");
 
-            return candidates.Select(m => new PendingMatchOption(
+            var options = candidates.Select(m => new PendingMatchOption(
                 MatchId: m.Id,
+                TournamentId: m.TournamentId,
                 TournamentTitle: ongoingTours[m.TournamentId],
                 RoundDisplay: RoundCode.Display(m.RoundName),
+                RoundName: m.RoundName ?? string.Empty,
                 MatchNumber: m.MatchNumber,
                 Player1Name: players.TryGetValue(m.Player1Id!.Value, out var n1) ? n1 : "?",
-                Player2Name: players.TryGetValue(m.Player2Id!.Value, out var n2) ? n2 : "?"
+                Player2Name: players.TryGetValue(m.Player2Id!.Value, out var n2) ? n2 : "?",
+                TableId: m.TableId,
+                ScheduledTimeUtc: m.ScheduledTime,
+                EstimatedMinutes: m.EstimatedMinutes
             )).ToList();
+
+            DateTime now = DateTime.Now;
+            int GroupOf(PendingMatchOption x)
+            {
+                bool thisTable = forTableId.HasValue && x.TableId == forTableId.Value && x.ScheduledTimeUtc.HasValue;
+                if (thisTable) return 0; // đủ điều kiện + đã xếp cho chính bàn này
+                if (x.ScheduledTimeUtc.HasValue) return 1; // đã có lịch (bàn khác hoặc chưa gán bàn)
+                return 2; // đủ điều kiện còn lại
+            }
+
+            DateTime SortTime(PendingMatchOption x)
+            {
+                var local = x.ScheduledTimeLocal;
+                if (!local.HasValue) return DateTime.MaxValue;
+                // Ưu tiên trận sắp tới; trận quá giờ đưa xuống cuối trong cùng nhóm thời gian
+                return local.Value >= now ? local.Value : local.Value.AddYears(100);
+            }
+
+            return options
+                .OrderBy(GroupOf)
+                .ThenBy(SortTime)
+                .ThenBy(x => x.TournamentTitle, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(x => string.Equals(x.RoundName, RoundCode.Group, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(x => x.MatchNumber)
+                .ToList();
         }
 
         // ---------- THÊM / SỬA / XÓA ----------
